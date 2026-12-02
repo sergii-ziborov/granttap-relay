@@ -11,7 +11,7 @@ GrantTap Relay is the public, content-blind transport behind
 on your computer: approve, answer and steer Claude Code, Codex, Cursor and Grok
 Build from your phone. GrantTap for iPhone and iPad is a free download on the
 [App Store](https://apps.apple.com/app/id6809739366); Apple Watch is a companion
-to the iPhone app, and GrantTap for Mac is in TestFlight until Apple approves it.
+to the iPhone app, and GrantTap for Mac is a free download on the Mac App Store.
 
 <a href="https://apps.apple.com/app/id6809739366"><img src="https://toolbox.marketingtools.apple.com/api/v2/badges/download-on-the-app-store/black/en-us" alt="Download GrantTap on the App Store" height="40"></a>
 
@@ -26,7 +26,7 @@ and its [illustrated journal](https://granttap.com/blog).
 ## How the pieces fit
 
 - **GrantTap app** — where the person sees the work and decides: iPhone and iPad
-  on the App Store, Apple Watch through iPhone, Mac in TestFlight. Its Apple
+  and Mac on the App Store, Apple Watch through iPhone. Its Apple
   client source is in [sergii-ziborov/granttap](https://github.com/sergii-ziborov/granttap).
 - **[GrantTap MCP](https://github.com/sergii-ziborov/granttap-mcp)** — the
   runtime on the coding computer (`npm install -g granttap-mcp`, then

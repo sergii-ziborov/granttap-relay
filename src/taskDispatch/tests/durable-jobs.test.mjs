@@ -123,3 +123,40 @@ test('relay dispatches at the scheduled time with no phone connection and record
     assert.equal((await relay.request('GET', '/unknown-job')).status, 404);
   } finally { machine.terminate(); }
 });
+
+test('Deliver now replaces the old job atomically and dispatches after the phone disconnects', async t => {
+  const relay = await fixture(t);
+  const original = job(Date.now() + 60_000);
+  const nextId = '22222222-2222-4222-8222-222222222222';
+  const next = job();
+  next.envelope.deliveryId = nextId;
+  assert.equal((await relay.request('PUT', `/${jobId}`, original)).status, 201);
+  const otherTarget = structuredClone(next);
+  otherTarget.envelope.recipientKeyId = 'a'.repeat(64);
+  assert.equal((await relay.request('PUT', `/${jobId}/release`, otherTarget)).status, 403);
+  assert.equal((await (await relay.request('GET', `/${jobId}`)).json()).job.state, 'queued');
+  const released = await relay.request('PUT', `/${jobId}/release`, next);
+  assert.equal(released.status, 201);
+  assert.equal((await released.json()).job.id, nextId);
+
+  await relay.restart();
+  const machine = await relay.machine();
+  try {
+    const offered = new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(Error('released job was not offered')), 3000);
+      machine.on('message', raw => {
+        const message = JSON.parse(raw.toString());
+        if (message.type === 'relay.task-job') { clearTimeout(timeout); resolve(message.job); }
+      });
+    });
+    machine.send(JSON.stringify({ ...next.envelope, from: 'machine', to: 'all',
+      deliveryId: 'machine-ready', expiresAt: Date.now() + 60_000 }));
+    assert.equal((await offered).id, nextId);
+    const proof = { token, recipientKeyId: recipient, claimId: 'durable-receiver-01' };
+    assert.equal((await relay.request('POST', `/${jobId}/claim`, proof)).status, 409);
+    assert.equal((await relay.request('POST', `/${nextId}/claim`, proof)).status, 200);
+    const repeated = await relay.request('PUT', `/${jobId}/release`, next);
+    assert.equal(repeated.status, 200);
+    assert.equal((await repeated.json()).job.state, 'accepted');
+  } finally { machine.terminate(); }
+});

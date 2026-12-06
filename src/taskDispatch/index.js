@@ -35,7 +35,7 @@ export async function taskDispatchResponse({ method, pathname, room, authorize, 
       : { status: 405, error: 'method not allowed' };
     return { status, body };
   }
-  const match = /^\/task-jobs(?:\/([^/]+)(?:\/(claim|finish))?)?$/.exec(pathname);
+  const match = /^\/task-jobs(?:\/([^/]+)(?:\/(claim|finish|release))?)?$/.exec(pathname);
   if (!match || (match[1] && !validJobId(match[1]))) return { status: 400, body: { error: 'invalid job path' } };
   const [, id, action] = match;
   if (writer) {
@@ -59,7 +59,12 @@ export async function taskDispatchResponse({ method, pathname, room, authorize, 
     }
     result = await store.put(room, id, body);
   }
-  else if (method === 'POST' && id && action) result = await store.transition(room, id, action, await read(action === 'finish' ? 34_000 : 1024));
+  else if (method === 'PUT' && id && action === 'release') {
+    const body = await read(JOB_BYTES);
+    if (!validJobId(body?.envelope?.deliveryId)) return { status: 400, body: { error: 'invalid replacement id' } };
+    result = await store.release(room, id, body);
+  }
+  else if (method === 'POST' && id && ['claim', 'finish'].includes(action)) result = await store.transition(room, id, action, await read(action === 'finish' ? 34_000 : 1024));
   else if (method === 'DELETE' && id && !action) result = await store.transition(room, id, 'cancel');
   else return { status: 405, body: { error: 'method not allowed' } };
   const { status, ...body } = result;

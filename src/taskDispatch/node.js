@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { initializeTaskJobSchema } from './node-schema.js';
 import { nodeTaskWriters } from './writers/node.js';
 import { nodeTaskConfigurations } from './configurations/node.js';
-import { cancelJob, claimJob, expireJob, finishJob, normalizeJob, publicJob,
+import { cancelJob, claimJob, expireJob, finishJob, normalizeJob, publicJob, retireReleasedJob, validateJobRelease,
   ROOM_JOB_BYTES, ROOM_JOB_LIMIT, ROOM_RECEIPT_LIMIT } from './policy.js';
 
 export class NodeTaskDispatchStore {
@@ -75,12 +75,21 @@ export class NodeTaskDispatchStore {
     return this.transact(() => this.putInTransaction(room, id, body, now));
   }
 
-  putInTransaction(room, id, body, now) {
+  release(room, originalId, body, now = Date.now()) {
+    return this.transact(() => this.putInTransaction(room, body?.envelope?.deliveryId, body, now, originalId));
+  }
+
+  putInTransaction(room, id, body, now, originalId) {
     const existing = this.get(room, id);
     const parsed = normalizeJob(room, id, body, existing?.createdAt ?? now);
     const { canonical, ...normalized } = parsed ?? {};
     if (canonical) normalized.fingerprint = digest(canonical);
     if (!parsed) return { status: 400, error: 'invalid encrypted task job' };
+    const original = originalId ? this.get(room, originalId) : undefined;
+    if (originalId) {
+      const refusal = validateJobRelease(original, normalized, existing, now);
+      if (refusal) return refusal;
+    }
     if (existing) return existing.fingerprint === normalized.fingerprint
       ? { status: 200, job: publicJob(expireJob(existing, now)) }
       : { status: 409, error: 'job identity already exists' };
@@ -88,10 +97,11 @@ export class NodeTaskDispatchStore {
     const count = this.db.prepare('SELECT COUNT(*) AS count FROM task_jobs WHERE room=?').get(room).count;
     const active = this.db.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(payload_bytes),0) AS bytes
       FROM task_jobs WHERE room=? AND (state IN ('queued','accepted','failed') OR state IS NULL)`).get(room);
-    if (count >= ROOM_RECEIPT_LIMIT || active.count >= ROOM_JOB_LIMIT
-      || active.bytes + normalized.bytes > ROOM_JOB_BYTES) return { status: 429, error: 'task queue capacity reached' };
+    if (count >= ROOM_RECEIPT_LIMIT || active.count - Number(!!original) >= ROOM_JOB_LIMIT
+      || active.bytes - (original?.bytes ?? 0) + normalized.bytes > ROOM_JOB_BYTES) return { status: 429, error: 'task queue capacity reached' };
     const row = { ...normalized, id, state: 'queued', createdAt: now, updatedAt: now };
     this.save(room, row);
+    if (original) this.save(room, retireReleasedJob(original, id, now));
     return { status: 201, job: publicJob(row) };
   }
 

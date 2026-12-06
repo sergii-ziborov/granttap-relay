@@ -62,6 +62,24 @@ export function cancelJob(row, now) {
   return { status: 200, row: retireJob(current, 'cancelled', now) };
 }
 
+/** The old and new records are checked and committed by the same storage transaction. */
+export function validateJobRelease(original, replacement, existing, now) {
+  if (!original) return { status: 404, error: 'unknown task job' };
+  const sender = original.envelope;
+  const target = replacement.envelope;
+  if (original.writerId || sender.from !== 'phone' || target.from !== 'phone'
+    || sender.senderId !== target.senderId || sender.recipientKeyId !== target.recipientKeyId) {
+    return { status: 403, error: 'task release scope refused' };
+  }
+  if (original.state === 'cancelled' && original.replacedBy === target.deliveryId && existing) return undefined;
+  if (existing || expireJob(original, now).state !== 'queued'
+    || replacement.notBefore > now + 120_000) return { status: 409, error: 'task cannot be released' };
+}
+
+export function retireReleasedJob(original, nextId, now) {
+  return { ...retireJob(original, 'cancelled', now), replacedBy: nextId };
+}
+
 export function finishJob(row, proof, now, proofHash) {
   if (!validProof(row, proof, proofHash)) return { status: 403, error: 'invalid acceptance proof' };
   if (!row.claimId) return { status: 409, error: 'job has not been accepted' };

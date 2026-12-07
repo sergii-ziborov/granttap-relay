@@ -92,6 +92,28 @@ test('scheduled Worker offers survive a new room instance and retain jobs until 
   assert.equal(sent.length, 1);
 });
 
+test('unclaimed offers do not starve later queued jobs on the same machine', async () => {
+  const { storage } = harness();
+  const store = new WorkerTaskDispatchStore(storage);
+  const now = Date.now();
+  const ids = Array.from({ length: 20 }, (_, index) => `queued-job-${String(index).padStart(2, '0')}`);
+  for (const [index, jobId] of ids.entries()) {
+    const body = job(now - ids.length + index);
+    body.envelope.deliveryId = jobId;
+    assert.equal((await store.put(roomId, jobId, body, now)).status, 201);
+  }
+  const offered = new Map();
+  const sent = [];
+  const offer = at => offerTaskJobs({ store, room: roomId, recipientKeyId: recipient, offered,
+    now: at, send: raw => sent.push(JSON.parse(raw).job.id) });
+
+  for (const index of ids.keys()) await offer(now + index * 1_000);
+
+  assert.deepEqual(sent, ids, 'every pending message reaches the computer once before repeating the oldest');
+  await offer(now + ids.length * 1_000);
+  assert.deepEqual(sent, [...ids, ids[0]], 'an offer the machine could not store is still retried');
+});
+
 test('Worker transactions serialize cancellation against receiver claims', async () => {
   const h = harness();
   const store = new WorkerTaskDispatchStore(h.storage);

@@ -35,8 +35,9 @@ export function normalizeJob(room, id, body, now) {
 }
 
 export function publicJob(row) {
-  const { id, state, notBefore, expiresAt, createdAt, updatedAt, envelope, resultCode, writerId, resultEnvelope } = row;
+  const { id, state, notBefore, expiresAt, createdAt, updatedAt, admittedAt, envelope, resultCode, writerId, resultEnvelope } = row;
   return { id, state, notBefore, expiresAt, createdAt, updatedAt, envelope,
+    ...(admittedAt === undefined ? {} : { admittedAt }),
     ...(resultCode ? { resultCode } : {}), ...(writerId ? { writerId } : {}), ...(resultEnvelope ? { resultEnvelope } : {}) };
 }
 
@@ -52,7 +53,7 @@ export function claimJob(row, proof, now, proofHash) {
   if (current.state === 'accepted') return current.claimId === proof.claimId
     ? { status: 200, row: current } : { status: 409, error: 'another receiver accepted this job' };
   if (current.state !== 'queued' || current.notBefore > now) return { status: 409, error: 'job is not ready' };
-  return { status: 200, row: { ...current, state: 'accepted', claimId: proof.claimId, updatedAt: now } };
+  return { status: 200, row: { ...current, state: 'accepted', claimId: proof.claimId, admittedAt: now, updatedAt: now } };
 }
 
 export function cancelJob(row, now) {
@@ -100,7 +101,8 @@ export function finishJob(row, proof, now, proofHash) {
   }
   const result = proof.state === 'completed' ? retireJob(row, proof.state, now)
     : { ...row, state: proof.state, updatedAt: now };
-  return { status: 200, row: { ...result, ...(proof.resultCode ? { resultCode: proof.resultCode } : {}),
+  return { status: 200, row: { ...result, admittedAt: row.admittedAt ?? row.updatedAt,
+    ...(proof.resultCode ? { resultCode: proof.resultCode } : {}),
     ...(proof.resultEnvelope ? { resultEnvelope: proof.resultEnvelope } : {}) } };
 }
 

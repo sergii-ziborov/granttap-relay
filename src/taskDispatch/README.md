@@ -26,15 +26,15 @@ All routes use the existing room bearer credential. They do not pin a new room.
   the encrypted body; only its hash is stored by the relay. Future, expired,
   cancelled or already finished jobs cannot start.
 - `POST /task-jobs/:id/finish?room=…`: the same proof and claim id plus `completed` or `failed`. A different claim id cannot claim or finish an accepted job.
-  Completed means the message was delivered, not that the coding Task is finished.
+  Receipts retain the first claim time in `admittedAt` and record later state changes in `updatedAt`.
+  `completed` confirms message delivery. The coding Task has its own lifecycle.
   Failure details are bounded result codes, never prompt or provider output.
 - `DELETE /task-jobs/:id?room=…`: cancel pending or failed work. An accepted job
   has left the relay queue; use the computer's existing task stop action.
 
 A machine advertises `X-GrantTap-Task-Dispatch: 1` and its recipient key digest.
 After its authenticated hello registers the machine role, Node's pump or the
-Worker alarm offers `{type: "relay.task-job", job}` when due. Offers repeat
-until a receiver claims the job. The machine must independently verify that
+Worker alarm offers `{type: "relay.task-job", job}` when due. Every due job gets a first offer before older unclaimed jobs are offered again. The machine must independently verify that
 signed scheduling, recipient and job identity match before claiming or running.
 A scheduled job can therefore remain on the relay while its phone is off.
 

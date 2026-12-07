@@ -113,11 +113,17 @@ test('job HTTP surface requires a supported method and bounded job identity', as
 test('completed message receipts preserve deduplication without occupying the pending queue', t => {
   const jobs = store(t); const input = body();
   jobs.put(room, id, input, now);
-  jobs.transition(room, id, 'claim', proof, now);
-  const completed = jobs.transition(room, id, 'finish', { ...proof, state: 'completed' }, now);
+  const admittedAt = now + 1_000;
+  const finishedAt = now + 30_000;
+  assert.equal(jobs.transition(room, id, 'claim', proof, admittedAt).job.admittedAt, admittedAt);
+  assert.equal(jobs.transition(room, id, 'claim', proof, admittedAt + 5_000).job.admittedAt, admittedAt);
+  const completed = jobs.transition(room, id, 'finish', { ...proof, state: 'completed' }, finishedAt);
   assert.equal(completed.job.state, 'completed');
   assert.equal('box' in completed.job.envelope, false);
-  assert.equal(jobs.put(room, id, input, now + 1000).job.state, 'completed');
+  const afterControllerReturns = jobs.getPublic(room, id, finishedAt + 60_000);
+  assert.equal(afterControllerReturns.admittedAt, admittedAt);
+  assert.equal(afterControllerReturns.updatedAt, finishedAt);
+  assert.equal(jobs.put(room, id, input, finishedAt + 1_000).job.state, 'completed');
 });
 
 test('a corrupt stored room fails explicitly without leaving the database transaction open', t => {

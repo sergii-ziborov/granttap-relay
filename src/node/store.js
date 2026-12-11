@@ -1,3 +1,4 @@
+import { SqliteTaskActivities } from "../taskActivities/index.js";
 import { NodeRoomPresence } from "../roomPresence/index.js";
 import { NodeRetainedState } from "../retainedState/node.js";
 import { mkdirSync } from "node:fs";
@@ -5,11 +6,10 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { NodeTaskDispatchStore } from "../taskDispatch/node.js";
 import { QUEUE_RESULT } from "../relay/connectionPolicy.js";
-import { retainSubmission } from "../relay/submissionReceipts.js";
+import { retainSubmission, submissionRetentionLimits } from "../relay/submissionReceipts.js";
 
 const DEFAULT_QUEUE_TTL_MS = 15 * 60 * 1000;
 const HOLD_LIMIT = 100;
-const MAX_QUEUE_BYTES = 1_800_000;
 const PUSH_TOKEN_LIMIT = 8;
 
 export class RelayStore {
@@ -38,6 +38,9 @@ export class RelayStore {
         room TEXT PRIMARY KEY, nonce TEXT NOT NULL, box TEXT NOT NULL, expires_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS endpoint_expiry ON endpoint_directory(expires_at);
+      CREATE TABLE IF NOT EXISTS relay_wakes (
+        room TEXT PRIMARY KEY, record TEXT NOT NULL
+      );
     `);
     this.ensureRoom = this.db.prepare(`
       INSERT INTO rooms(room, updated_at) VALUES (?, ?)
@@ -50,6 +53,7 @@ export class RelayStore {
       write: this.db.prepare(`UPDATE rooms SET ${role}_queue = ?, updated_at = ? WHERE room = ?`),
     }]));
     this.taskDispatch = new NodeTaskDispatchStore(this.db);
+    this.taskActivities = new SqliteTaskActivities(this.db);
     this.presence = new NodeRoomPresence(this.db);
     this.retainedState = new NodeRetainedState(this.db, room => this.presence.rows(room));
   }
@@ -82,13 +86,14 @@ export class RelayStore {
   enqueue(room, role, raw, deliveryId, expiresAt) {
     const started = performance.now();
     const rawBytes = Buffer.byteLength(raw);
-    if (rawBytes > MAX_QUEUE_BYTES) return QUEUE_RESULT.OVERSIZE;
+    const limits = submissionRetentionLimits(role, deliveryId);
+    if (rawBytes > limits.frameBytes) return QUEUE_RESULT.OVERSIZE;
     if (expiresAt != null && expiresAt <= Date.now()) return QUEUE_RESULT.EXPIRED;
     if (!this.room(room)) return QUEUE_RESULT.NO_ROOM;
     const queue = this.queue(room, role);
     if (queue.some((item) => item.deliveryId === deliveryId)) return QUEUE_RESULT.DUPLICATE;
     const retained = retainSubmission(queue, { raw, rawBytes, deliveryId,
-      queuedAt: Date.now(), expiresAt: expiresAt ?? Date.now() + DEFAULT_QUEUE_TTL_MS }, HOLD_LIMIT, MAX_QUEUE_BYTES);
+      queuedAt: Date.now(), expiresAt: expiresAt ?? Date.now() + DEFAULT_QUEUE_TTL_MS }, HOLD_LIMIT, limits.queueBytes);
     if (retained.result === QUEUE_RESULT.FULL) return QUEUE_RESULT.FULL;
     this.writeQueue(room, role, retained.rows);
     this.metrics?.record('receipts'); this.metrics?.timing('receipt', performance.now() - started);
@@ -112,6 +117,23 @@ export class RelayStore {
   }
 
   pushTokens(room) { return parseArray(this.room(room)?.push_tokens ?? "[]"); }
+
+  wakeState(room) {
+    const row = this.db.prepare('SELECT record FROM relay_wakes WHERE room = ?').get(room);
+    return row ? JSON.parse(row.record) : null;
+  }
+
+  saveWakeState(room, state) {
+    this.db.prepare(`INSERT INTO relay_wakes(room, record) VALUES (?, ?)
+      ON CONFLICT(room) DO UPDATE SET record=excluded.record`).run(room, JSON.stringify(state));
+  }
+
+  dueWakeRooms() {
+    return this.db.prepare(`SELECT room FROM relay_wakes
+      WHERE json_extract(record, '$.pending') IS NOT NULL
+      AND min(json_extract(record, '$.nextAt'),json_extract(record, '$.pending.expiresAt')) <= ?
+      LIMIT 128`).all(Date.now()).map(row => row.room);
+  }
 
   updatePushToken(room, device, remove = false) {
     let tokens = this.pushTokens(room).filter((item) => item.token !== device.token);
@@ -165,6 +187,9 @@ export class RelayStore {
     this.retainedState.purge();
     this.db.prepare("DELETE FROM pairings WHERE expires_at <= ?").run(Date.now());
     this.db.prepare("DELETE FROM endpoint_directory WHERE expires_at <= ?").run(Date.now());
+    this.db.prepare(`DELETE FROM relay_wakes WHERE json_extract(record, '$.pending') IS NULL
+      AND NOT EXISTS (SELECT 1 FROM json_each(json_extract(record, '$.recent'))
+        WHERE json_extract(value, '$.expiresAt') > ?)`).run(Date.now());
   }
 
   putEndpoint(room, record) {

@@ -5,6 +5,42 @@ envelope delivery, APNs wake delivery, and pairing-mailbox parking.  The relay
 only validates bounded routing metadata and never decrypts payloads. Browser
 approval and vault routes are absent from the Personal worker.
 
+An APNs wake is a silent background synchronization hint. Ciphertext can carry transfer results,
+questions or other Task events, so the relay cannot claim that a live approval
+exists. The Apple client creates an actionable approval notification only after
+authenticating and decoding its request.
+
+## Background wake delivery
+
+Opaque `wake=true` envelopes use `content-available: 1`, APNs push type
+`background`, priority `5`, expiration `0`, and the existing collapse ID. They
+contain no alert, sound, badge or Time Sensitive level. Collapse only combines
+pending APNs requests; it is not an application-level delivery receipt. See
+[Apple's background update guidance](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app).
+
+Both backends retain up to 256 expiring SHA-256 wake receipts per room. The key
+uses sender/recipient/delivery identity; legacy transient frames without an ID
+use their opaque ciphertext identity. ACKs, token re-registration and relay
+restarts do not reset this history. A genuinely new envelope still forwards and
+enters the same reliable/retained storage as before. Wake receipts contain no
+plaintext event, prompt, raw delivery ID or APNs token.
+
+The first new wake is immediate. Further new envelopes within 60 seconds
+coalesce into one persisted trailing wake. Node checks pending work on startup
+and its minute maintenance tick (so the trailing send can take up to another
+minute); a Worker room composes that deadline with its existing task/endpoint
+alarm. No new envelope means no periodic reminder loop. An expired hint is
+discarded; provider failures get at most three total attempts, separated by at
+least 60 seconds. Repeated delivery IDs do not reset that budget. Node logs only
+allowlisted outcome tokens such as `background-accepted` and `duplicate`.
+
+Background pushes are best effort and iOS may throttle them; a coalescing bound
+is not a delivery guarantee. Encrypted data remains independently available
+under its original expiry/ACK rules and is replayed on reconnection. Only an
+authenticated client that decrypts a new event can decide whether it warrants
+a user-visible alert. This change does not add a semantic event discriminator
+to the relay wire protocol.
+
 `../worker.js` is the Cloudflare entry point and intentionally re-exports the
 public Durable Object classes and validation helpers for deployment bindings.
 
@@ -130,3 +166,16 @@ with 429 + `Retry-After`. The owner decides how hubs become admissible:
 Until a choice ships, the iOS app should stop retrying a link closed with
 4403/4406 (or refused with 429) for at least `Retry-After`, and surface the
 link as needing hub admission instead of reconnecting immediately.
+# Attachment submissions
+
+The Node relay retains explicit phone-to-computer submissions up to 22,010,000
+ciphertext bytes, with a 32,000,000-byte mailbox budget and the existing 100-row
+bound. This covers the native app's 11 MB attachment allowance after encoding
+and encryption. Already acknowledged submissions are never evicted to accept a
+new one. Ordinary snapshots retain their smaller budget.
+
+Worker storage retains its existing smaller queue limit. An explicit submission
+that exceeds a storage limit receives `relay.dropped` for its own delivery ID;
+the control connection stays available. A frame beyond the WebSocket protocol
+limit, abusive message rate or failed authorization still closes normally.
+

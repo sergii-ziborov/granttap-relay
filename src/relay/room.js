@@ -1,4 +1,6 @@
 import { noteWorkerPresence } from "../roomPresence/worker.js";
+import { initializeRoomTaskActivities, handleRoomTaskActivities } from "../taskActivities/index.js";
+import { ingressCapabilities, noteIngressFrame } from '../ingressFlow/index.js';
 import { WorkerRetainedState } from "../retainedState/worker.js";
 import { initializeRoomTaskDispatch, handleRoomTaskDispatch, offerRoomTaskJobs,
   scheduleRoomTaskAlarm } from "../taskDispatch/worker-room.js";
@@ -14,6 +16,7 @@ import { putDirectoryEndpoint } from "./endpointRetention.js";
 
 import { validRecipientKeyId, matchesRecipient, matchesQueuedRecipient } from "./recipientRouting.js";
 import { isDurableSubmission, retainSubmission, storedSubmissionNotice } from "./submissionReceipts.js";
+import { WakeDelivery } from './wakeDelivery.js';
 
 const HOLD_LIMIT = 100;
 const DEFAULT_QUEUE_TTL_MS = 15 * 60 * 1000;
@@ -29,12 +32,16 @@ export class GrantTapRoom {
     this.state = state;
     this.env = env;
     initializeRoomTaskDispatch(this);
+    initializeRoomTaskActivities(this);
     initializeRoomSocketPolicy(this);
     this.retainedState = new WorkerRetainedState(state.storage, () => state.storage.get("presence"));
+    this.wakes = new WakeDelivery({ read: () => state.storage.get('push:wake'),
+      write: (_room, value) => state.storage.put('push:wake', value), send: () => this.sendWakePush() });
   }
 
   async fetch(request) {
     const pathname = new URL(request.url).pathname;
+    if (pathname.startsWith('/push/activity/')) return handleRoomTaskActivities(this, request);
     if (pathname === "/task-jobs" || pathname.startsWith("/task-jobs/") || pathname.startsWith("/task-job-writers/") || pathname.startsWith("/task-resources/") || pathname.startsWith("/task-job-configurations/")) return handleRoomTaskDispatch(this, request);
     if (pathname === "/push/register") return this.handlePushRegistration(request);
     if (pathname === "/push/status") return this.handlePushStatus(request);
@@ -53,12 +60,14 @@ export class GrantTapRoom {
     const cooling = coolingUpgradeResponse(this, room, recipientKeyId);
     if (cooling) return cooling;
     const relayControl = request.headers.get("X-GrantTap-Recipient-Routing") === "1";
+    const ingressFlow = relayControl && request.headers.get('X-GrantTap-Ingress-Flow') === '1';
     const pair = new WebSocketPair();
     this.state.acceptWebSocket(pair[1]);
-    pair[1].serializeAttachment({ room, ...(recipientKeyId ? { recipientKeyId } : {}),
+    pair[1].serializeAttachment({ room, ...(ingressFlow ? { ingressFlow } : {}), ...(recipientKeyId ? { recipientKeyId } : {}),
       ...(relayControl ? { relayControl } : {}), ...(request.headers.get("X-GrantTap-Presence") === "1" ? { presenceEnabled: true } : {}), taskDispatch: request.headers.get("X-GrantTap-Task-Dispatch") === "1" });
     if (relayControl) {
-      pair[1].send(JSON.stringify({ type: "relay.capabilities", recipientRouting: true, taskDispatch: true, retainedState: true, retainedStateGroups: true }));
+      pair[1].send(JSON.stringify({ type: "relay.capabilities", recipientRouting: true, taskDispatch: true,
+        retainedState: true, retainedStateGroups: true, ...ingressCapabilities(ingressFlow) }));
     }
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
@@ -70,6 +79,7 @@ export class GrantTapRoom {
     if (!acceptRoomFrame(this, ws)) return closeRoomSocket(this, ws, known, "rate-limit");
     let envelope;
     try { envelope = JSON.parse(raw); } catch { return; }
+    if (envelope?.type !== 'relay.admission') noteIngressFrame(known, frame => ws.send(frame), () => ws.serializeAttachment(known));
     if (envelope?.type === "relay.ack" && validIdentifier(envelope.deliveryId, 180)) {
       if (known.role) await this.acknowledge(known.role, envelope.deliveryId);
       return;
@@ -97,7 +107,7 @@ export class GrantTapRoom {
       let stored;
       try { stored = await this.queue(envelope.to, raw, envelope.deliveryId, envelope.expiresAt); }
       catch { return dropRoomMessage(this, ws, known, envelope, 'storage-unavailable'); }
-      const outcome = queueOutcome(stored);
+    const outcome = queueOutcome(stored, envelope.deliveryId);
       if (outcome.close) return closeRoomSocket(this, ws, { ...known, role: envelope.from }, outcome.close, envelope);
       if (outcome.drop) return dropRoomMessage(this, ws, { ...known, role: envelope.from }, envelope, outcome.drop);
       if (known.relayControl && envelope.from === 'phone' && envelope.to === 'machine'
@@ -108,7 +118,10 @@ export class GrantTapRoom {
     for (const target of targets) {
       try { target.send(raw); } catch { /* stale hibernating socket */ }
     }
-    if (envelope.to === "phone" && envelope.wake === true) await this.sendWakePush().catch(() => {});
+    if (envelope.to === "phone" && envelope.wake === true) {
+      await this.wakes.request('room', envelope).catch(() => {});
+      if (await this.wakes.nextAt('room') !== null) await scheduleRoomTaskAlarm(this);
+    }
   }
 
   targetsFor(ws, envelope) {
@@ -215,14 +228,23 @@ export class GrantTapRoom {
   }
 
   async sendWakePush() {
-    if (!apnsConfigured(this.env)) return;
+    if (!apnsConfigured(this.env)) return true;
     const tokens = (await this.state.storage.get(PUSH_TOKENS_KEY)) ?? [];
     const stale = new Set();
-    await Promise.all(tokens.map(async (device) => { if ((await sendAPNs(this.env, device)).stale) stale.add(device.token); }));
-    if (!stale.size) return;
-    const remaining = tokens.filter((device) => !stale.has(device.token));
-    if (remaining.length) await this.state.storage.put(PUSH_TOKENS_KEY, remaining);
-    else await this.state.storage.delete(PUSH_TOKENS_KEY);
+    let ok = true;
+    await Promise.all(tokens.map(async device => {
+      try {
+        const result = await sendAPNs(this.env, device);
+        if (result.stale) stale.add(device.token);
+        else if (!result.ok) ok = false;
+      } catch { ok = false; }
+    }));
+    if (stale.size) {
+      const remaining = tokens.filter(device => !stale.has(device.token));
+      if (remaining.length) await this.state.storage.put(PUSH_TOKENS_KEY, remaining);
+      else await this.state.storage.delete(PUSH_TOKENS_KEY);
+    }
+    return ok;
   }
 
   async requireRoomAuth(request) {
@@ -254,7 +276,7 @@ export class GrantTapRoom {
     return json(result.body, result.status);
   }
 
-  async alarm() { await offerRoomTaskJobs(this); await scheduleRoomTaskAlarm(this); }
+  async alarm() { await this.wakes.drain('room'); await offerRoomTaskJobs(this); await scheduleRoomTaskAlarm(this); }
 
   tokensEqual(left, right) { return constantTimeEqual(left, right); }
   async webSocketClose(ws) { await noteWorkerPresence(this, ws, true); }

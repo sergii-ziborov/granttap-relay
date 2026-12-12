@@ -170,7 +170,19 @@ export function createRelayServer(options = {}) {
   const cleanup = setInterval(() => { store.purgeExpiredPairings(); void pumpWakes(); }, options.cleanupIntervalMs ?? 60_000);
   server.once('listening', () => { void pumpWakes(); });
   cleanup.unref();
-  server.on("close", () => { clearInterval(cleanup); clearInterval(dispatchTimer); capacity.close(); stopHeartbeat(); clientAccess?.close?.(); wss.close(); store.close(); });
+  server.on("close", () => {
+    clearInterval(cleanup);
+    clearInterval(dispatchTimer);
+    stopHeartbeat();
+    for (const ws of wss.clients) {
+      closeNodeSocket(ws, sockets, store, delivery);
+      ws.terminate();
+    }
+    capacity.close();
+    clientAccess?.close?.();
+    wss.close();
+    store.close();
+  });
   server.shutdown = async () => {
     // Let healthy clients receive a restart close, then release their private
     // quota leases before the new instance accepts reconnects.

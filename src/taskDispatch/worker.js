@@ -3,7 +3,7 @@ import { listTaskJobRecords } from './worker-records.js';
 import { workerTaskWriters } from './writers/worker.js';
 import { workerTaskConfigurations } from './configurations/worker.js';
 import { sha256 } from '../relay/relaySupport.js';
-import { cancelJob, claimJob, expireJob, finishJob, normalizeJob, publicJob,
+import { cancelJob, claimJob, expireJob, finishJob, normalizeJob, publicJob, retireReleasedJob, validateJobRelease,
   ROOM_JOB_BYTES, ROOM_JOB_LIMIT, ROOM_RECEIPT_LIMIT, retainsTaskPayload } from './policy.js';
 
 const prefix = room => `task-job:${room}:`;
@@ -47,24 +47,37 @@ export class WorkerTaskDispatchStore {
   }
 
   async put(room, id, body, now = Date.now()) {
-    return this.storage.transaction(async storage => {
-      const existing = await storage.get(key(room, id));
-      const parsed = normalizeJob(room, id, body, existing?.createdAt ?? now);
-      if (!parsed) return { status: 400, error: 'invalid encrypted task job' };
-      const { canonical, ...normalized } = parsed;
-      normalized.fingerprint = await sha256(canonical);
-      if (existing) return existing.fingerprint === normalized.fingerprint
-        ? { status: 200, job: publicJob(expireJob(existing, now)) }
-        : { status: 409, error: 'job identity already exists' };
-      const rows = await this.rows(room, now, storage);
-      const active = rows.filter(retainsTaskPayload);
-      if (rows.length >= ROOM_RECEIPT_LIMIT || active.length >= ROOM_JOB_LIMIT
-        || active.reduce((sum, row) => sum + row.bytes, 0)
-        + normalized.bytes > ROOM_JOB_BYTES) return { status: 429, error: 'task queue capacity reached' };
-      const row = { ...normalized, id, room, state: 'queued', createdAt: now, updatedAt: now };
-      await writeTaskJob(storage, key(room, id), row);
-      return { status: 201, job: publicJob(row) };
-    });
+    return this.storage.transaction(storage => this.putInTransaction(storage, room, id, body, now));
+  }
+
+  async release(room, originalId, body, now = Date.now()) {
+    return this.storage.transaction(storage =>
+      this.putInTransaction(storage, room, body?.envelope?.deliveryId, body, now, originalId));
+  }
+
+  async putInTransaction(storage, room, id, body, now, originalId) {
+    const existing = await storage.get(key(room, id));
+    const parsed = normalizeJob(room, id, body, existing?.createdAt ?? now);
+    if (!parsed) return { status: 400, error: 'invalid encrypted task job' };
+    const { canonical, ...normalized } = parsed;
+    normalized.fingerprint = await sha256(canonical);
+    const original = originalId ? await storage.get(key(room, originalId)) : undefined;
+    if (originalId) {
+      const refusal = validateJobRelease(original, normalized, existing, now);
+      if (refusal) return refusal;
+    }
+    if (existing) return existing.fingerprint === normalized.fingerprint
+      ? { status: 200, job: publicJob(expireJob(existing, now)) }
+      : { status: 409, error: 'job identity already exists' };
+    const rows = await this.rows(room, now, storage);
+    const active = rows.filter(retainsTaskPayload);
+    if (rows.length >= ROOM_RECEIPT_LIMIT || active.length - Number(!!original) >= ROOM_JOB_LIMIT
+      || active.reduce((sum, row) => sum + row.bytes, 0)
+      - (original?.bytes ?? 0) + normalized.bytes > ROOM_JOB_BYTES) return { status: 429, error: 'task queue capacity reached' };
+    const row = { ...normalized, id, room, state: 'queued', createdAt: now, updatedAt: now };
+    await writeTaskJob(storage, key(room, id), row);
+    if (original) await writeTaskJob(storage, key(room, originalId), retireReleasedJob(original, id, now));
+    return { status: 201, job: publicJob(row) };
   }
 
   async transition(room, id, action, body, now = Date.now()) {

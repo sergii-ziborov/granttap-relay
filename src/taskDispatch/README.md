@@ -16,6 +16,9 @@ All routes use the existing room bearer credential. They do not pin a new room.
 - `PUT /task-jobs/:id?room=…`: immutable encrypted envelope, `notBefore`,
   `expiresAt`, and SHA-256 `acceptanceHash`. Returns a durable queued receipt.
   Identical retry returns the existing receipt; conflicting content returns 409.
+- `PUT /task-jobs/:id/release?room=…` replaces an unclaimed phone job with a
+  new encrypted immediate job for the same sender and recipient. Both writes
+  commit together. Repeating the same replacement returns its current receipt.
 - `GET /task-jobs?room=…`: unresolved queued, accepted and failed job metadata (no ciphertext).
 - `GET /task-jobs/:id?room=…`: one encrypted job for recovery; add `metadata=1` for a small reconciliation receipt.
 - `POST /task-jobs/:id/claim?room=…`: receiver supplies `token` and its public-key

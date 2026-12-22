@@ -151,3 +151,22 @@ test('offline queued jobs sleep until expiry and a machine reconnect rearms a fu
     expiresAt: Date.now() + 60_000, from: 'machine', to: 'all', deliveryId: undefined }));
   assert.equal(h.alarm(), body.notBefore);
 });
+
+
+test('Worker release races a claim without leaving both versions runnable', async () => {
+  for (const claimFirst of [false, true]) {
+    const h = harness();
+    assert.equal((await h.request('PUT', `/${id}`, job())).status, 201);
+    const nextId = '22222222-2222-4222-8222-222222222222';
+    const next = job();
+    next.envelope.deliveryId = nextId;
+    const claim = () => h.request('POST', `/${id}/claim`, { token, recipientKeyId: recipient, claimId: 'durable-receiver-01' });
+    const release = () => h.request('PUT', `/${id}/release`, next);
+    const first = await (claimFirst ? claim() : release());
+    const second = await (claimFirst ? release() : claim());
+    assert.equal(first.status, claimFirst ? 200 : 201);
+    assert.equal(second.status, 409);
+    assert.equal((await h.request('GET', `/${nextId}`)).status, claimFirst ? 404 : 200);
+    assert.equal((await (await h.request('GET', `/${id}`)).json()).job.state, claimFirst ? 'accepted' : 'cancelled');
+  }
+});

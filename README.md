@@ -126,7 +126,7 @@ format. Project keys and Task keys are granted by authorized endpoints; the
 Worker sees only the existing bounded routing metadata and ciphertext.
 
 The Personal relay has no plaintext browser approval or vault endpoint. The
-official browser client uses the account service for subscription verification
+official browser client uses the account service for purchase verification
 and a room- and controller-bound relay lease. Its encryption keys stay in browser
 storage, accessible to website code in that origin; the native apps provide
 stronger key isolation. The WebSocket and Durable Object path carries
@@ -304,18 +304,18 @@ existing `v1` migration.
 
 GrantTap is not affiliated with Anthropic, OpenAI, Apple, or Cloudflare.
 
-## Mac license and connection modes
+## Purchase and connection modes
 
-A purchased GrantTap Mac license (Mac Local, a one-time purchase offered in the
-Mac app once it is on the Mac App Store) includes running this relay for personal or
-internal use under [LICENSE](LICENSE), without a Personal subscription. The Mac
+GrantTap is a paid App Store download (one purchase for iPhone, iPad, Mac and
+Watch, no subscription, no in-app purchase, no computer limit). The purchase
+includes running this relay for personal or internal use under
+[LICENSE](LICENSE). The Mac
 app can install a pinned relay revision through its separate MCP, start and stop
 it in Settings → Device network. Node 22+ is required. The local process binds
 only to loopback; supply a reachable TLS proxy or VPN. It does not configure NAT
 or install an APNs signing key. Restart it after a reboot when needed.
 
-Hosted delivery is the optional Personal subscription service, bought through
-Apple in GrantTap for iPhone and iPad. Direct mode uses
+Hosted delivery is included with the purchase. Direct mode uses
 `/endpoint` only for authenticated address discovery, then transports chat traffic
 to the configured endpoint. PUT/GET/DELETE require the room credential, with a
 64-character SHA-256 recipient identifier. The directory accepts only sealed
@@ -331,9 +331,10 @@ account authority. Each publisher socket needs a short-lived account-issued
 computer lease in `X-GrantTap-Admission`. The relay checks the signature, room
 and expiry, refuses machine frames from controller sockets, and requests renewal
 when a lease expires. A modified client cannot omit this check. The account
-authority validates Apple receipts and atomically enforces stable computer seats.
-Phone controllers do not take computer seats. The setting is explicit so a
-personal self-hosted relay keeps operating without subscription admission.
+authority validates Apple's signed app transaction for the paid app (ticket
+source `purchase`); builds up to 396 keep their `subscription` and `beta`
+grants. There is no computer limit. The setting is explicit so a personal
+self-hosted relay keeps operating without paid admission.
 
 ## Ciphertext recipient routing
 

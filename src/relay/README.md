@@ -154,8 +154,7 @@ with 429 + `Retry-After`. The owner decides how hubs become admissible:
 1. **Hub lease (no relay change).** The account authority issues the owner's
    phone a normal v1 managed lease bound to the member room and the hub's public
    key; the phone sends it as `X-GrantTap-Admission` and renews it with
-   `relay.admission`. Whether such a lease uses a computer seat is a billing
-   decision for the authority.
+   `relay.admission`. There are no computer seats to count it against.
 2. **Phone-role hub links.** The hub connects as `phone` and addresses the member
    with recipient routing. No relay change is needed, but member and hub builds
    must both change, and an official app would then accept an unadmitted peer

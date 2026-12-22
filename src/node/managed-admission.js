@@ -11,7 +11,11 @@ export function managedCooldownIdentity(ticket) {
   return ticket ? `managed:${createHash('sha256').update(JSON.stringify([ticket.accountId, ticket.computerId, ticket.role ?? 'machine', ticket.publicKey])).digest('hex')}` : null;
 }
 
-/** Account authority signs only stable, quota-admitted computers; the relay sees no receipt. */
+/** Ticket sources the account authority signs: `purchase` (the paid app's verified App Store transaction),
+ * `subscription` (builds up to 396) and `beta` (tester and App Review grants). The relay sees no receipt. */
+const SOURCES = new Set([undefined, 'purchase', 'subscription', 'beta']);
+
+/** Account authority signs only admitted computers; the relay sees no receipt. */
 export function readManagedTicket(token, secret, room, now = Date.now()) {
   if (typeof token !== "string" || token.length > 2_048) return null;
   const parts = token.split(".");
@@ -23,7 +27,7 @@ export function readManagedTicket(token, secret, room, now = Date.now()) {
     const value = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
     const supported = value.version === 1 && value.role === undefined
       || value.version === 2 && value.role === "phone";
-    return supported && (value.source === undefined || value.source === 'subscription' || value.source === 'beta') && UUID.test(value.accountId) && UUID.test(value.computerId)
+    return supported && SOURCES.has(value.source) && UUID.test(value.accountId) && UUID.test(value.computerId)
       && PUBLIC_KEY.test(value.publicKey) && Buffer.from(value.publicKey, "base64").toString("base64") === value.publicKey
       && value.room === room && Number.isSafeInteger(value.expiresAt)
       && value.expiresAt > now && value.expiresAt <= now + 360_000 ? value : null;

@@ -5,7 +5,9 @@ export function clientIdentity(ticket, request, env) {
   const trusted = (env.HOSTWATCH_TRUSTED_PROXY_IPS ?? '').split(',').includes(peer);
   const forwarded = request.headers['x-real-ip'];
   const clientIp = trusted && typeof forwarded === 'string' && isIP(forwarded) ? forwarded : peer;
-  return ticket ? { category: ticket.source === 'subscription' ? 'subscriber' : ticket.source === 'beta' ? 'beta' : 'registered',
+  // A paid download and a subscription are both paying customers to the client-allowance service.
+  const paid = ticket?.source === 'purchase' || ticket?.source === 'subscription';
+  return ticket ? { category: paid ? 'subscriber' : ticket.source === 'beta' ? 'beta' : 'registered',
     account: ticket.accountId, device: `${ticket.computerId}:${ticket.role ?? 'machine'}:${ticket.publicKey}`,
     expiresAt: ticket.expiresAt, clientIp } : { category: 'anonymous', clientIp };
 }

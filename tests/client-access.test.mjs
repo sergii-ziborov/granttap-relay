@@ -11,6 +11,8 @@ test('only signed admission source grants a subscriber or beta category', () => 
   assert.equal(clientIdentity(null, req, env).category, 'anonymous');
   assert.equal(clientIdentity({ source: 'subscription', accountId: 'a', computerId: 'c', publicKey: 'p', expiresAt: 1 }, req, env).category, 'subscriber');
   assert.equal(clientIdentity({ source: 'beta', accountId: 'a', computerId: 'c', publicKey: 'p', expiresAt: 1 }, req, env).category, 'beta');
+  assert.equal(clientIdentity({ source: 'purchase', accountId: 'a', computerId: 'c', publicKey: 'p', expiresAt: 1 }, req, env).category, 'subscriber',
+    'the paid app is a paying customer');
   assert.equal(clientIdentity({ accountId: 'a', computerId: 'c', publicKey: 'p', expiresAt: 1 }, req, env).category, 'registered');
   assert.equal(clientIdentity(null, req, {}).clientIp, '10.88.0.1');
 });

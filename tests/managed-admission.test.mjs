@@ -23,6 +23,12 @@ test("managed tickets are authenticated, room-bound, short-lived and fail closed
     assert.equal(readManagedTicket(token, secret, claim.room, 1_000), null);
   }
   assert.equal(readManagedTicket(signed(), secret, "other-room", 1_000), null);
+  for (const source of ["purchase", "subscription", "beta"]) {
+    const ticket = { ...claim, source };
+    assert.deepEqual(readManagedTicket(signed(ticket), secret, claim.room, 1_000), ticket);
+  }
+  assert.equal(readManagedTicket(signed({ ...claim, source: "lifetime" }), secret, claim.room, 1_000), null,
+    "an unknown source fails closed");
   assert.equal(readManagedTicket(signed(), secret, claim.room, 100_000), null);
 });
 

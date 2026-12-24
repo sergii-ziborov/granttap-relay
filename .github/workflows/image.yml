@@ -1,0 +1,41 @@
+name: Publish image
+
+# A version tag builds the self-hosting image on native runners and publishes it for both architectures.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/sergii-ziborov/granttap-relay
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: The tag matches package.json
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+      - run: docker build --label org.opencontainers.image.source=https://github.com/${{ github.repository }} -t "$IMAGE:${GITHUB_REF_NAME#v}-${{ matrix.arch }}" .
+      - run: ./selfhost/check-image.sh "$IMAGE:${GITHUB_REF_NAME#v}-${{ matrix.arch }}"
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - run: docker push "$IMAGE:${GITHUB_REF_NAME#v}-${{ matrix.arch }}"
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - run: |
+          version="${GITHUB_REF_NAME#v}"
+          docker buildx imagetools create -t "$IMAGE:$version" -t "$IMAGE:latest" \
+            "$IMAGE:$version-amd64" "$IMAGE:$version-arm64"

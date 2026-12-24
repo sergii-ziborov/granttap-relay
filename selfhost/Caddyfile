@@ -1,0 +1,10 @@
+{
+	# The admin API is not needed: change this file and restart the container.
+	admin off
+}
+
+{$RELAY_DOMAIN} {
+	# WebSocket upgrades pass through as they are, and the relay bounds every request itself.
+	# No access log: room names are in the address.
+	reverse_proxy relay:3201
+}

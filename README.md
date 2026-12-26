@@ -23,6 +23,23 @@ wakes; the devices decrypt and decide.
 For the full product journey, see the [GrantTap website](https://granttap.com)
 and its [illustrated journal](https://granttap.com/blog).
 
+## Run your own relay
+
+GrantTap works on GrantTap's hosted relay without any setup. To use your own
+server instead, you need Docker and a domain name:
+
+```bash
+git clone https://github.com/sergii-ziborov/granttap-relay.git
+cd granttap-relay/selfhost
+echo "RELAY_DOMAIN=relay.example.com" > .env
+docker compose up -d
+```
+
+Then run `granttap relay set wss://relay.example.com` on each computer and enter
+the same address on the phone. The [self-hosting guide](selfhost/README.md) has
+the details, the differences, and a way without a public server. It is free for
+you or your organisation under the [license](LICENSE).
+
 ## How the pieces fit
 
 - **GrantTap app** — where the person sees the work and decides: iPhone and iPad
@@ -141,9 +158,9 @@ The complete production worker is intentionally small and public so this
 boundary can be audited instead of trusted as a marketing claim.
 
 The current source is published under the [GrantTap Commercial Source License](LICENSE).
-Viewing and testing the source are allowed for evaluation; production deployment
-or redistribution of versions under that license needs a separate commercial
-grant. Copies released earlier under MIT keep their original MIT permissions.
+Anyone who uses GrantTap may run it for their own or their organisation's
+devices, free of charge. Offering it as a service to others, or redistributing
+it, needs a separate commercial grant. Copies released earlier under MIT keep their original MIT permissions.
 
 ## Endpoints
 
@@ -205,9 +222,10 @@ bindings declared in `wrangler.toml`. To run the Node and SQLite version, use
 `npm start`; it listens on port 3201 and stores data at `DATABASE_PATH`
 (default `/data/relay.sqlite3`).
 
-## Deploy the self-hosted Node service
+## Deploy the Node service behind your own proxy
 
-The checked-in Compose service binds only to `127.0.0.1:3201`; terminate TLS
+For a server of your own, start with the [self-hosting guide](selfhost/README.md).
+This section describes the setup GrantTap itself runs. The root Compose service binds only to `127.0.0.1:3201`; terminate TLS
 and enforce connection and request limits in the reverse proxy. Create the
 server-only `.env` from `.env.example`, create `/srv/data/granttap` for uid
 1000, then run:
@@ -304,12 +322,10 @@ existing `v1` migration.
 
 GrantTap is not affiliated with Anthropic, OpenAI, Apple, or Cloudflare.
 
-## Purchase and connection modes
+## Connection modes
 
-GrantTap is a paid App Store download (one purchase for iPhone, iPad, Mac and
-Watch, no subscription, no in-app purchase, no computer limit). The purchase
-includes running this relay for personal or internal use under
-[LICENSE](LICENSE). The Mac
+Running this relay for personal or internal use needs no purchase or
+subscription; see [LICENSE](LICENSE). The Mac
 app can install a pinned relay revision through its separate MCP, start and stop
 it in Settings → Device network. Node 22+ is required. The local process binds
 only to loopback; supply a reachable TLS proxy or VPN. It does not configure NAT

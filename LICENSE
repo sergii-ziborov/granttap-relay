@@ -1,5 +1,5 @@
-GrantTap Commercial Source License 1.0
-Effective September 28, 2026
+GrantTap Commercial Source License 1.1
+Effective December 24, 2026
 
 Copyright (c) 2026 Serhii Ziborov. All rights reserved.
 
@@ -18,11 +18,12 @@ and inclusion in another product require a separate written commercial
 license from the copyright holder. A public repository and access to its
 source do not themselves grant those rights.
 
-A verified purchaser of a GrantTap Mac license may additionally deploy and
-privately modify this relay for personal or internal use on computers they
-own or administer. This grant remains valid without a Personal subscription.
-It excludes resale, services offered to third parties, and redistribution;
-the Mac end-user license and mandatory consumer rights remain applicable.
+Self-hosting. Notwithstanding sections 1 and 2, anyone who uses GrantTap may
+deploy, run in production and privately modify this relay, free of charge, to
+connect their own or their organisation's GrantTap devices, on servers they
+own, rent or administer. No GrantTap purchase, subscription or account is
+required for this grant. It excludes resale, a relay service offered to third
+parties, and redistribution of the Software or modified versions.
 
 3. Restrictions. Except where applicable law expressly permits otherwise,
 you may not sell, sublicense, publish, redistribute, or make the Software or

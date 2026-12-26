@@ -8,6 +8,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY src ./src
+# A new named volume takes this owner, so the unprivileged user can create its database there.
+RUN mkdir /data && chown node:node /data
 
 USER node
 EXPOSE 3201

@@ -21,3 +21,13 @@ jobs:
       - run: npm test
       - run: npm run check
       - run: npm audit --omit=dev --audit-level=high
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: docker build -t granttap-relay:ci .
+      - run: ./selfhost/check-image.sh granttap-relay:ci
+      - run: docker compose -f selfhost/compose.yaml config -q
+        env:
+          RELAY_DOMAIN: relay.example.com

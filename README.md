@@ -9,9 +9,9 @@ port or handing the relay your task content.**
 GrantTap Relay is the public, content-blind transport behind
 [GrantTap](https://granttap.com), the live control center for the coding agents
 on your computer: approve, answer and steer Claude Code, Codex, Cursor and Grok
-Build from your phone. GrantTap for iPhone and iPad is a free download on the
-[App Store](https://apps.apple.com/app/id6809739366); Apple Watch is a companion
-to the iPhone app, and GrantTap for Mac is a free download on the Mac App Store.
+Build from your phone. GrantTap is one purchase on the
+[App Store](https://apps.apple.com/app/id6809739366) for iPhone, iPad, Mac and
+Apple Watch.
 
 <a href="https://apps.apple.com/app/id6809739366"><img src="https://toolbox.marketingtools.apple.com/api/v2/badges/download-on-the-app-store/black/en-us" alt="Download GrantTap on the App Store" height="40"></a>
 
@@ -25,8 +25,21 @@ and its [illustrated journal](https://granttap.com/blog).
 
 ## Run your own relay
 
-GrantTap works on GrantTap's hosted relay without any setup. To use your own
-server instead, you need Docker and a domain name:
+**GrantTap does not depend on our server.** Your agents run on your computers and
+your chats are kept on your devices. This relay is the authorization server that
+lets them find and trust each other, and you can run it yourself at any time:
+pairings, keys and history stay as they are.
+
+| | GrantTap's server | Your own server |
+| --- | --- | --- |
+| Setup | none | Docker and a domain name |
+| Devices with the app | up to 2 per account (a paired Apple Watch is not counted) | not limited by an account |
+| Computers with agents | up to 2 per account | not limited by an account |
+| Account | GrantTap account | none, a QR code pairs |
+| Speed | a test server: it can be slow or briefly unavailable | your server's |
+| Wakes a closed app | yes | no, messages arrive when you open GrantTap |
+
+To run your own, on a server with Docker and a domain name:
 
 ```bash
 git clone https://github.com/sergii-ziborov/granttap-relay.git
@@ -35,8 +48,9 @@ echo "RELAY_DOMAIN=relay.example.com" > .env
 docker compose up -d
 ```
 
-Then run `granttap relay set wss://relay.example.com` on each computer and enter
-the same address on the phone. The [self-hosting guide](selfhost/README.md) has
+Then add it to GrantTap MCP: run `granttap relay set wss://relay.example.com` on
+each computer, and enter the same address on the phone in **Computers → the
+computer → Details → Relay**. The [self-hosting guide](selfhost/README.md) has
 the details, the differences, and a way without a public server. It is free for
 you or your organisation under the [license](LICENSE).
 
@@ -349,7 +363,8 @@ and expiry, refuses machine frames from controller sockets, and requests renewal
 when a lease expires. A modified client cannot omit this check. The account
 authority validates Apple's signed app transaction for the paid app (ticket
 source `purchase`); builds up to 396 keep their `subscription` and `beta`
-grants. There is no computer limit. The setting is explicit so a personal
+grants. On GrantTap's server an account may have up to 2 devices and 2
+computers. The setting is explicit so a personal
 self-hosted relay keeps operating without paid admission.
 
 ## Ciphertext recipient routing

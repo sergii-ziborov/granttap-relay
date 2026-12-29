@@ -1,7 +1,8 @@
 # Run your own GrantTap relay
 
 Your computers and phones then meet on your server, and nothing goes through
-GrantTap's relay. No GrantTap account is needed. Everything stays end-to-end
+GrantTap's relay. No GrantTap account is needed, and the limit of GrantTap's own
+test server (2 devices and 2 computers per account) does not apply. Everything stays end-to-end
 encrypted either way: a relay cannot read your chats.
 
 You need a server with Docker, ports 80 and 443 open, and a domain name that

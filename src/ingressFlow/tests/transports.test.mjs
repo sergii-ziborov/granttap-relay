@@ -26,22 +26,26 @@ test('Node negotiates per-connection ingress receipts and preserves legacy clien
       ...(flow ? {'X-GrantTap-Ingress-Flow': '1'} : {}),
     }});
     sockets.push(ws); ws.on('message', raw => frames.push(JSON.parse(raw.toString())));
-    await once(ws, 'open'); await delay(10);
+    await once(ws, 'open');
+    for (const end = Date.now() + 2_000; !frames.length && Date.now() < end;) await delay(10);
     return {ws, frames};
+  }
+  /** Waits until as many read receipts arrived as expected, so a slow computer does not fail the test. */
+  async function receipts(client, count) {
+    const read = () => client.frames.filter(x => x.type === 'relay.ingress').map(x => x.received);
+    for (const end = Date.now() + 2_000; read().length < count && Date.now() < end;) await delay(10);
+    return read();
   }
   const modern = await connect(true);
   assert.equal(modern.frames[0].ingressWindow, 64);
   for (let i = 0; i < 35; i++) modern.ws.send(envelope());
-  await delay(30);
-  assert.deepEqual(modern.frames.filter(x => x.type === 'relay.ingress').map(x => x.received), [16, 32]);
+  assert.deepEqual(await receipts(modern, 2), [16, 32]);
   modern.ws.send(JSON.stringify({type: 'relay.admission', ticket: 'synthetic-unused-self-hosted-ticket'}));
   for (let i = 0; i < 13; i++) modern.ws.send(envelope());
-  await delay(30);
-  assert.deepEqual(modern.frames.filter(x => x.type === 'relay.ingress').map(x => x.received), [16, 32, 48]);
+  assert.deepEqual(await receipts(modern, 3), [16, 32, 48]);
   const renewed = await connect(true);
   for (let i = 0; i < 16; i++) renewed.ws.send(envelope());
-  await delay(30);
-  assert.deepEqual(renewed.frames.filter(x => x.type === 'relay.ingress').map(x => x.received), [16]);
+  assert.deepEqual(await receipts(renewed, 1), [16]);
   const legacy = await connect(false);
   assert.equal(legacy.frames[0].ingressWindow, undefined);
   for (let i = 0; i < 20; i++) legacy.ws.send(envelope());

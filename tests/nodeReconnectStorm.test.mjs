@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { WebSocket } from "ws";
 import test from "node:test";
 import { CoolDownRegistry } from "../src/relay/coolDown.js";
-import { closed, credential, envelope, lease, room, settle, startRelay } from "./support/nodeRelay.mjs";
+import { closed, credential, envelope, lease, room, settle, startRelay, waitUntil } from "./support/nodeRelay.mjs";
 
 const hubKey = "1".repeat(64);
 const memberKey = "2".repeat(64);
@@ -27,7 +27,7 @@ test("storm regression: a phone hub machine link is refused once, then cooled do
 
   const computer = await relay.connect({ key: computerKey, ticket: lease() });
   computer.send(envelope("machine", "phone", { senderId: "machine-1", deliveryId: "for-member" }));
-  await settle();
+  await waitUntil(() => member.received.length > 0);
   assert.equal(member.readyState, WebSocket.OPEN, "another identity in the room is unaffected");
   assert.deepEqual(member.received.map((frame) => frame.deliveryId), ["for-member"]);
   assert.equal(computer.readyState, WebSocket.OPEN);

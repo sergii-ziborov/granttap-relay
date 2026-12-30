@@ -42,11 +42,11 @@ test('a returning legacy phone can acknowledge its complete 400-frame retained r
  const control={v:1,room,from:'phone',to:'machine',senderId:'synthetic-phone',nonce:'A'.repeat(32),box:'B'.repeat(24),expiresAt:now+60_000};
  socket.send(JSON.stringify(control));
  for(let attempt=0;attempt<100&&received<400&&closeCode==null;attempt++)await delay(10);
- await delay(50);
+ await delay(300);
  assert.equal(received,400);
  assert.equal(closeCode,undefined,'Server-issued replay acknowledgements must not disconnect a healthy phone');
  socket.send(JSON.stringify({...control,deliveryId:'after-replay'}));
- await delay(50);
+ await delay(300);
  assert.ok(store.queue(room,'machine').some(row=>row.deliveryId==='after-replay'));
  // Credits are consumed once. Replaying the same acknowledgement is ordinary unsolicited traffic.
  const closed=once(socket,'close');

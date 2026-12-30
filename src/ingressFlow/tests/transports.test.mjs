@@ -49,7 +49,7 @@ test('Node negotiates per-connection ingress receipts and preserves legacy clien
   const legacy = await connect(false);
   assert.equal(legacy.frames[0].ingressWindow, undefined);
   for (let i = 0; i < 20; i++) legacy.ws.send(envelope());
-  await delay(30);
+  await delay(200);
   assert.equal(legacy.frames.some(x => x.type === 'relay.ingress'), false);
   const closed = once(modern.ws, 'close');
   for (let i = 0; i < 400; i++) modern.ws.send(envelope());

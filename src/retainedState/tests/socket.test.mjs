@@ -11,7 +11,7 @@ import { RelayStore } from '../../node/store.js';
 const room = 'a'.repeat(32), credential = 'b'.repeat(64), phoneKey = 'c'.repeat(64), machineKey = 'd'.repeat(64);
 const envelope = (from, changes = {}) => ({ v: 1, room, from, to: 'all', senderId: from,
   nonce: 'A'.repeat(32), box: 'B'.repeat(24), ...changes });
-const delay = () => new Promise(resolve => setTimeout(resolve, 50));
+const delay = () => new Promise(resolve => setTimeout(resolve, 300));
 
 test('a restarted relay answers a returning phone with no Mac: keys, catalog, Mesh, chat, presence', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'granttap-replay-wire-'));

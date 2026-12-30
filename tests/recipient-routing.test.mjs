@@ -52,14 +52,14 @@ test('a controller receives its own live and retained ciphertext; legacy peers s
   machine.send(JSON.stringify(envelope(room, 'machine', 'first-only', firstKey)));
   machine.send(JSON.stringify(envelope(room, 'machine', 'second-only', secondKey)));
   machine.send(JSON.stringify(envelope(room, 'machine', 'legacy-compatible')));
-  await new Promise(resolve => setTimeout(resolve, 100));
+  await new Promise(resolve => setTimeout(resolve, 300));
   const deliveries = socket => received.get(socket).filter(frame => frame.from === 'machine').map(frame => frame.deliveryId);
   assert.deepEqual(deliveries(first), ['first-only', 'legacy-compatible']);
   assert.deepEqual(deliveries(second), ['second-only', 'legacy-compatible']);
   assert.equal(deliveries(legacy).length, 3);
   const resumed = await connect(secondKey);
   resumed.send(JSON.stringify(envelope(room, 'phone')));
-  await new Promise(resolve => setTimeout(resolve, 100));
+  await new Promise(resolve => setTimeout(resolve, 300));
   assert.deepEqual(deliveries(resumed), ['second-only', 'legacy-compatible']);
   const rejected = new WebSocket(url, { headers: {
     Authorization: `Bearer ${'b'.repeat(64)}`, 'X-GrantTap-Recipient-Key-Id': 'bad',

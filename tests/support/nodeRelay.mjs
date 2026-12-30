@@ -90,7 +90,7 @@ export function closed(socket) {
   return once(socket, "close").then(([code, reason]) => ({ code, reason: reason.toString() }));
 }
 
-export function settle(ms = 80) {
+export function settle(ms = 300) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 

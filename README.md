@@ -8,8 +8,8 @@ port or handing the relay your task content.**
 
 GrantTap Relay is the public, content-blind transport behind
 [GrantTap](https://granttap.com), the live control center for the coding agents
-on your computer: approve, answer and steer Claude Code, Codex, Cursor and Grok
-Build from your phone. GrantTap is one purchase on the
+on your computer: approve, answer and steer Claude Code, Codex, Cursor, Grok
+Build, Google Antigravity and Kimi Code from your phone. GrantTap is one purchase on the
 [App Store](https://apps.apple.com/app/id6809739366) for iPhone, iPad, Mac and
 Apple Watch.
 
@@ -20,8 +20,9 @@ and authorized iPhone or iPad controllers, including bounded delivery while a
 device is offline. Apple Watch uses its paired iPhone. The relay routes and
 wakes; the devices decrypt and decide.
 
-For the full product journey, see the [GrantTap website](https://granttap.com)
-and its [illustrated journal](https://granttap.com/blog).
+[Website](https://granttap.com) · [Your own server, step by step](https://granttap.com/server) ·
+[Guide](https://granttap.com/guide) · [GrantTap MCP](https://github.com/sergii-ziborov/granttap-mcp) ·
+[Self-hosting](selfhost/README.md) · [Security policy](SECURITY.md)
 
 ## Run your own relay
 
@@ -56,9 +57,9 @@ you or your organisation under the [license](LICENSE).
 
 ## How the pieces fit
 
-- **GrantTap app** — where the person sees the work and decides: iPhone and iPad
-  and Mac on the App Store, Apple Watch through iPhone. Its Apple
-  client source is in [sergii-ziborov/granttap](https://github.com/sergii-ziborov/granttap).
+- **[GrantTap app](https://github.com/sergii-ziborov/granttap)** — where the person sees
+  the work and decides: iPhone, iPad and Mac on the App Store, Apple Watch through
+  iPhone.
 - **[GrantTap MCP](https://github.com/sergii-ziborov/granttap-mcp)** — the
   runtime on the coding computer (`npm install -g granttap-mcp`, then
   `granttap setup`). It reads the agents' sessions, enforces approvals in their
@@ -90,12 +91,11 @@ opaque room, retain bounded ciphertext for offline delivery, and can send a
 silent, task-content-free APNs wake so an iPhone reconnects and decrypts
 locally.
 
-| Task-first control on iPhone | Current tasks on Apple Watch |
-| --- | --- |
-| ![GrantTap Tasks on iPhone](docs/images/iphone-tasks.png) | ![GrantTap task queue on Apple Watch](docs/images/watch-tasks.png) |
+| Tasks on iPhone | A command waits on Apple Watch |
+| :---: | :---: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/tasks-dark.webp"><img src="docs/images/tasks-light.webp" width="240" alt="GrantTap Tasks on iPhone"></picture> | <img src="docs/images/watch.webp" width="200" alt="Deny or Allow a command on Apple Watch"> |
 
-The screenshots are real deterministic Demo captures of the GrantTap app.
-Demo content performs no command and contains no user data.
+These are screens of GrantTap 1.0.15 with sample work. They show no user data.
 
 ## Why the relay exists
 

@@ -31,7 +31,7 @@ test('renewal cannot change a paid socket identity, reuse an old lease or author
     { publicKey: Buffer.alloc(32, 5).toString('base64') }, { expiresAt: claim.expiresAt }, null, 'phone']) {
     const phone = change === 'phone';
     const socket = new WebSocket(url, { headers: { Authorization: `Bearer ${credential}`,
-      ...(!phone ? { 'X-GrantTap-Admission': sign(claim) } : {}) } });
+      'X-GrantTap-Admission': sign(phone ? { ...claim, version: 2, role: 'phone' } : claim) } });
     sockets.push(socket); await once(socket, 'open');
     const closed = once(socket, 'close');
     socket.send(JSON.stringify({ type: 'relay.admission', ticket: change === null ? 'invalid'

@@ -18,7 +18,8 @@ export function renewManagedConnection(ws, value, verify) {
   if (!next || !current || next.version !== current.version || next.role !== current.role
     || state.role && state.role !== (current.role ?? "machine")
     || next.accountId !== current.accountId || next.computerId !== current.computerId
-    || next.publicKey !== current.publicKey || next.expiresAt <= current.expiresAt) {
+    || next.controllerId !== current.controllerId || next.publicKey !== current.publicKey || next.expiresAt <= current.expiresAt
+    || state.acceptRenewal?.(next) === false) {
     closeForPolicy(ws, "admission-renewal-rejected");
     return true;
   }

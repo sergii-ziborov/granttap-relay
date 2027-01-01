@@ -32,19 +32,24 @@ test("a modified controller cannot publish as a paid computer and expired admiss
   }
   const envelope = from => JSON.stringify({ v: 1, room, from, to: "all", senderId: "fixture",
     nonce: Buffer.alloc(24, 1).toString("base64"), box: Buffer.alloc(24, 2).toString("base64") });
-  const denied = await connect();
+  const claim = { version: 1, accountId: "12345678-1234-4123-8123-123456789012",
+    computerId: "22345678-1234-4123-8123-123456789012",
+    publicKey: Buffer.alloc(32, 4).toString("base64"), room, expiresAt: Date.now() + 500 };
+  function phoneTicket(seed) {
+    const data = Buffer.from(JSON.stringify({ ...claim, version: 2, role: "phone",
+      publicKey: Buffer.alloc(32, seed).toString("base64"), expiresAt: Date.now() + 30000 })).toString("base64url");
+    return data + "." + createHmac("sha256", secret).update("granttap-managed-v1." + data).digest("base64url");
+  }
+  const denied = await connect(phoneTicket(7));
   const deniedClose = once(denied, "close");
   denied.send(envelope("machine"));
   const [deniedCode, deniedReason] = await deniedClose;
   assert.equal(deniedCode, 4403);
   assert.equal(deniedReason.toString(), "admission-required; retry-after=5");
 
-  const claim = { version: 1, accountId: "12345678-1234-4123-8123-123456789012",
-    computerId: "22345678-1234-4123-8123-123456789012",
-    publicKey: Buffer.alloc(32, 4).toString("base64"), room, expiresAt: Date.now() + 500 };
   const body = Buffer.from(JSON.stringify(claim)).toString("base64url");
   const ticket = `${body}.${createHmac("sha256", secret).update(`granttap-managed-v1.${body}`).digest("base64url")}`;
-  const phone = await connect();
+  const phone = await connect(phoneTicket(6));
   phone.send(envelope("phone"));
   const machine = await connect(ticket);
   const delivered = once(phone, "message");

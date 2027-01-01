@@ -17,6 +17,7 @@ export function handleSocketMessage(ws, raw, { store, sockets, admission, wake, 
   if (ws.readyState !== WebSocket.OPEN) return;
   const started = performance.now();
   const state = ws.relayState;
+  if (state.ticket?.expiresAt <= Date.now()) return closeForPolicy(ws, "admission-expired");
   if (Buffer.byteLength(raw) > MAX_WEBSOCKET_MESSAGE_BYTES) return closeForPolicy(ws, "oversize");
   if (!delivery?.acceptAcknowledgement?.(ws, raw) && !acceptSocketFrame(state)) return closeForPolicy(ws, "rate-limit");
   let envelope;

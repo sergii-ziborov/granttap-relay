@@ -1,15 +1,15 @@
 import { closeNodeSocket } from "../roomPresence/index.js";
 import { readJson, sendJson, requestUrl } from "./http-payloads.js";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { authorize, bearer, entrance } from "./admission/index.js";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { apnsConfigured } from "../relay/apnsWake.js";
-import { acceptsWebSocketPath, validBase64, validRoom, validRoomCredential } from "../relay/relayValidation.js";
+import { validBase64 } from "../relay/relayValidation.js";
 import { RelayStore } from "./store.js";
 import { ENDPOINT_BODY_LIMIT, endpointResponse, endpointStorageKey } from "../relay/endpointDirectory.js";
-import { managedAdmission, managedCooldownIdentity } from "./managed-admission.js";
-import { armManagedExpiry } from "./managed-connection.js";
+import { managedAdmission } from "./managed-admission.js";
+import { installUpgrade } from "./admission/upgrade.js";
 import { nodeAPNsRequest, configuredPushEnvironment, handlePushRegistration, sendWakePush } from "./pushDelivery/index.js";
 import { nodeTaskDispatchPump } from "../taskDispatch/socket-offers.js";
 import { taskDispatchResponse } from "../taskDispatch/index.js";
@@ -17,18 +17,15 @@ import { CoolDownRegistry } from "../relay/coolDown.js";
 import { createRelayLog } from "../relay/relayLog.js";
 import { heartbeatIntervalFrom, markAlive, startHeartbeat } from "./heartbeat.js";
 import { handleSocketMessage, MAX_WEBSOCKET_MESSAGE_BYTES } from "./socket-messages.js";
-import { refuseUpgrade, upgradeRefusal } from "./upgrade-gate.js";
 import { createSocketDelivery } from './socketDelivery/index.js';
 import { createRelayCapacity } from './capacity/index.js';
 import { clientAccessFromEnv } from './hostwatch-client.mjs';
-import { clientIdentity, setClientDecision, trackClientConnection } from './client-access.js';
+import { clientIdentity, setClientDecision } from './client-access.js';
 import { TaskActivityEndpoint, sendTaskActivityAPNs } from "../taskActivities/index.js";
-import { ingressCapabilities } from '../ingressFlow/index.js';
 import { WakeDelivery } from '../relay/wakeDelivery.js';
 
 const MAX_HTTP_BODY_BYTES = 40_000;
 const PAIR_TTL_MS = 15 * 60 * 1000;
-const MAX_ROOM_SOCKETS = 32;
 
 export function createRelayServer(options = {}) {
   const store = options.store ?? new RelayStore(options.databasePath ?? process.env.DATABASE_PATH ?? "/data/relay.sqlite3");
@@ -38,6 +35,7 @@ export function createRelayServer(options = {}) {
   const baseLog = options.log ?? createRelayLog({ write: (line) => process.stdout.write(`${line}\n`) });
 
   const sockets = new Map();
+  const gate = entrance({ admission, store, sockets, env });
   let capacity;
   const log = (event, fields) => { capacity?.log(event); return baseLog(event, fields); };
   const delivery = createSocketDelivery({ log });
@@ -58,89 +56,22 @@ export function createRelayServer(options = {}) {
     response.once('finish', () => { if (response.statusCode === 429) capacity.record('limited429'); });
     void (async () => {
       const url = requestUrl(request);
+      const { ticket, status, error } = await gate.http(request, url);
+      if (status) return sendJson(response, status, { error });
+      if (ticket && !gate.grants.allows(ticket)) return sendJson(response, 403, { error: "Admission refused" });
       if (clientAccess && url?.pathname !== '/health') {
-        const room = url?.searchParams.get('room');
-        const ticket = admission?.(request.headers['x-granttap-admission'], room);
         // A signed room-bound admission proves quota identity. The endpoint
         // still verifies its own room/writer credential before any data access.
         const d = await clientAccess.admit(clientIdentity(ticket, request, env));
         setClientDecision(response, d);
         if (!d.allowed) { response.setHeader('Retry-After', String(d.retryAfter || 5)); return sendJson(response, 429, { error: 'Client allowance reached', reason: d.reason }); }
       }
+      if (ticket && !gate.grants.accept(ticket)) return sendJson(response, 403, { error: "Admission refused" });
       return routeHttp(request, response, store, env, activities);
     })().catch(() => sendJson(response, 500, { error: "internal error" }));
   });
 
-  wss.on('headers', (headers, request) => {
-    const d = request.clientAccessDecision;
-    if (d) headers.push(`X-Hostwatch-Client-Category: ${d.category}`, 'X-Hostwatch-Client-Limit: none');
-  });
-
-  server.on("upgrade", (request, socket, head) => { void (async () => {
-    capacity.record('connectionAttempts');
-    const url = requestUrl(request);
-    const room = url?.searchParams.get("room");
-    const ticketHeader = request.headers["x-granttap-admission"];
-    const ticket = admission ? admission(ticketHeader, room) : null;
-    const recipientKeyId = request.headers["x-granttap-recipient-key-id"];
-    const credential = bearer(request);
-    const authorized = Boolean(url && acceptsWebSocketPath(url.pathname) && validRoom(room)
-      && authorizeUpgrade(store, room, credential));
-    const refusal = upgradeRefusal({ authorized, admissionRequired: Boolean(admission), ticketHeader, ticket,
-      recipientKeyId, room, roomSize: sockets.get(room)?.size ?? 0, maxRoomSockets: MAX_ROOM_SOCKETS,
-      coolDowns: policy.coolDowns });
-    if (refusal) {
-      capacity.record('connectionsRefused');if(refusal.status===429)capacity.record('limited429');
-      log("relay.upgrade_refused", { room, status: refusal.status, reason: refusal.reason, retryAfter: refusal.retryAfter });
-      const category = ticket ? clientIdentity(ticket, request, env).category : 'anonymous';
-      refuseUpgrade(socket, { ...refusal, category, limitReason: refusal.reason === 'cool-down' ? 'relay-cooldown' : refusal.reason === 'room-full' ? 'relay-room-capacity' : undefined });
-      return;
-    }
-    // A valid room credential proves pairing, not a subscription or account.
-    const identity = clientIdentity(ticket, request, env);
-    if (!ticket) identity.identityKind = 'paired-device';
-    const decision = clientAccess ? await clientAccess.admit(identity, 'connect') : null;
-    if (decision && !decision.allowed) {
-      capacity.record('connectionsRefused');capacity.record('limited429');
-      refuseUpgrade(socket, { status: 429, reason: decision.reason, retryAfter: decision.retryAfter || 5, category: decision.category });
-      return;
-    }
-    request.clientAccessDecision = decision;
-    if (socket.destroyed) { if (decision?.leaseId) void clientAccess.admit(clientIdentity(ticket, request, env), 'release', decision.leaseId); return; }
-    // Admission is asynchronous: another connection may have filled this room.
-    if ((sockets.get(room)?.size ?? 0) >= MAX_ROOM_SOCKETS) {
-      if (decision?.leaseId) void clientAccess.admit(clientIdentity(ticket, request, env), 'release', decision.leaseId);
-      refuseUpgrade(socket, { status: 429, reason: 'room-full', retryAfter: 5, category: decision?.category, limitReason: 'relay-room-capacity' });
-      return;
-    }
-    if (!authorize(store, room, credential)) {
-      if (decision?.leaseId) void clientAccess.admit(clientIdentity(ticket, request, env), 'release', decision.leaseId);
-      refuseUpgrade(socket, { status: 401, reason: 'unauthorized' });
-      return;
-    }
-    const relayControl = request.headers["x-granttap-recipient-routing"] === "1";
-    wss.handleUpgrade(request, socket, head, (ws) => {
-      const capacityClosed=capacity.connected(ticket);ws.once('close', () => { capacity.record('connectionsClosed');if(ws.relayState?.capacityPolicyClose)capacity.record('policyCloses');capacityClosed?.(); });
-      ws.relayState = { room, role: null, identity: managedCooldownIdentity(ticket), commercial: !!admission, ticket, policy, relayControl,
-        ingressFlow: relayControl && request.headers['x-granttap-ingress-flow'] === '1',
-        windowStartedAt: Date.now(), windowMessages: 0, recipientKeyId, awaitingPong: false,
-        presenceEnabled: request.headers["x-granttap-presence"] === "1",
-        taskDispatch: request.headers["x-granttap-task-dispatch"] === "1" };
-      if (ticket) {
-        armManagedExpiry(ws, ticket);
-        ws.on("close", () => clearTimeout(ws.relayState.admissionTimer));
-      }
-      trackClientConnection(ws, clientAccess, request, env, decision);
-      const roomSockets = sockets.get(room) ?? new Set();
-      roomSockets.add(ws);
-      sockets.set(room, roomSockets);
-      wss.emit("connection", ws);
-      if (relayControl) {
-        ws.send(JSON.stringify({ type: "relay.capabilities", recipientRouting: true, taskDispatch: true,
-          retainedState: true, retainedStateGroups: true, ...ingressCapabilities(ws.relayState.ingressFlow) }));
-      }
-    });
-  })().catch(() => socket.destroy()); });
+  installUpgrade(server, { wss, capacity, policy, admission, gate, clientAccess, env, sockets, store });
 
   const wakes = new WakeDelivery({ read: room => store.wakeState(room),
     write: (room, state) => store.saveWakeState(room, state),
@@ -167,7 +98,7 @@ export function createRelayServer(options = {}) {
     intervalMs: options.heartbeatIntervalMs ?? heartbeatIntervalFrom(env.RELAY_HEARTBEAT_MS) });
   const dispatchTimer = setInterval(() => { void offerJobs().catch(() => {}); }, options.taskDispatchIntervalMs ?? 1000);
   dispatchTimer.unref();
-  const cleanup = setInterval(() => { store.purgeExpiredPairings(); void pumpWakes(); }, options.cleanupIntervalMs ?? 60_000);
+  const cleanup = setInterval(() => { gate.grants.purge(); store.purgeExpiredPairings(); void pumpWakes(); }, options.cleanupIntervalMs ?? 60_000);
   server.once('listening', () => { void pumpWakes(); });
   cleanup.unref();
   server.on("close", () => {
@@ -260,36 +191,6 @@ async function handlePairing(request, response, store, mailbox) {
   return stored ? sendJson(response, 200, { ok: true, expiresInSec: PAIR_TTL_MS / 1000 })
     : sendJson(response, 409, { error: "mailbox already occupied" });
 }
-
-function authorize(store, room, credential, pin = true) {
-  if (!validRoomCredential(credential)) return false;
-  const digest = createHash("sha256").update(credential).digest("hex");
-  const current = store.authDigest(room);
-  if (!current && !pin) return false;
-  const expected = current ?? store.pinAuth(room, digest);
-  return equalDigest(digest, expected);
-}
-
-/** Policy refusals must stay read-only, even when the caller invents a new room. */
-function authorizeUpgrade(store, room, credential) {
-  if (!validRoomCredential(credential)) return false;
-  const current = store.authDigest(room);
-  return !current || equalDigest(createHash('sha256').update(credential).digest('hex'), current);
-}
-
-function equalDigest(supplied, expected) {
-  const left = Buffer.from(supplied, 'hex');
-  const right = Buffer.from(expected, 'hex');
-  return left.length === right.length && timingSafeEqual(left, right);
-}
-
-
-
-function bearer(request) {
-  const value = String(request.headers.authorization ?? "");
-  return value.startsWith("Bearer ") ? value.slice(7).trim() : "";
-}
-
 
 const isEntryPoint = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
 if (isEntryPoint) {

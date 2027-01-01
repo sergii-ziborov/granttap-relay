@@ -45,11 +45,23 @@ test('a paid device cooldown survives IP changes without locking another device 
 
 test('room-authenticated legacy sockets are paired, not verified subscriber accounts', async t => {
   const seen=[];
-  const relay=await startRelay(t,{managed:true,clientAccess:{async admit(identity,operation){seen.push({identity,operation});return {allowed:true,category:identity.category,reason:'within-budget'};},close(){}}});
+  const relay=await startRelay(t,{clientAccess:{async admit(identity,operation){seen.push({identity,operation});return {allowed:true,category:identity.category,reason:'within-budget'};},close(){}}});
   const socket=await relay.connect();
   assert.equal(seen[0].operation,'connect');
   assert.equal(seen[0].identity.category,'anonymous');
   assert.equal(seen[0].identity.identityKind,'paired-device');
   assert.equal(seen[0].identity.account,undefined);
   socket.terminate();
+});
+
+test('a device keeps its rate budget across QR key rotations and paired computers', () => {
+  const req = { headers: {}, socket: { remoteAddress: '127.0.0.1' } };
+  const device = claim => clientIdentity(claim, req, {}).device;
+  const machine = { version: 1, accountId: 'account', computerId: 'first', publicKey: 'before' };
+  const phone = { ...machine, version: 2, role: 'phone', controllerId: '1'.repeat(64) };
+  assert.equal(device(phone), device({ ...phone, computerId: 'other', publicKey: 'after' }));
+  assert.notEqual(device(phone), device({ ...phone, controllerId: '2'.repeat(64) }));
+  assert.equal(device(machine), device({ ...machine, publicKey: 'after' }));
+  assert.notEqual(device(machine), device({ ...machine, computerId: 'other' }));
+  assert.notEqual(device(machine), device(phone));
 });

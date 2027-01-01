@@ -248,9 +248,13 @@ server-only `.env` from `.env.example`, create `/srv/data/granttap` for uid
 docker compose up -d --build
 ```
 
-`deploy/nginx-relay.conf` is the production reverse-proxy template. It drops
-malformed unauthenticated traffic before Node, limits pairing and API requests,
-passes WebSocket upgrades, and leaves the ACME challenge path public.
+`deploy/nginx-relay.conf` uses `deploy/granttap-relay-admission.map`. Install the
+map in `/etc/nginx/` before checking the configuration. The default mode is
+`strict` for the hosted service. Choose `private` in the map for a self-hosted
+relay. The proxy rejects invalid request shapes before Node and throttles
+repeated status reads per address, room, job and credential class. A burst of
+three reads can pass immediately, then one every five seconds. Mutations are
+independent of the read limit. Rejections return HTTP 429 and Retry-After.
 Its authenticated push routes include Live Activity registration, subscription
 discovery and updates. Before installing a changed template, exercise the real
 nginx binary against isolated ports and a synthetic upstream:
@@ -357,15 +361,12 @@ managed directory. All computers in a paired room must use the same endpoint.
 
 Commercial Node deployments set `MANAGED_ADMISSION_REQUIRED=1` and provide
 `MANAGED_ADMISSION_KEY_PATH`, a private signing key shared with the GrantTap
-account authority. Each publisher socket needs a short-lived account-issued
-computer lease in `X-GrantTap-Admission`. The relay checks the signature, room
-and expiry, refuses machine frames from controller sockets, and requests renewal
-when a lease expires. A modified client cannot omit this check. The account
-authority validates Apple's signed app transaction for the paid app (ticket
-source `purchase`); builds up to 396 keep their `subscription` and `beta`
-grants. On GrantTap's server an account may have up to 2 devices and 2
-computers. The setting is explicit so a personal
-self-hosted relay keeps operating without paid admission.
+account authority. Hosted WebSocket and HTTP clients present short-lived
+computer or controller tickets in `X-GrantTap-Admission`. The service validates
+the signature, room, key, role and expiry. HTTP still requires the room or
+delegated credential. The account limit is two active computers and two
+controlling devices. See [admission and staged rollout](src/node/admission/README.md)
+for account prerequisites, proxy modes, expiry and compatibility with older apps.
 
 ## Ciphertext recipient routing
 

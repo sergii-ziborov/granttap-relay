@@ -7,8 +7,11 @@ export function clientIdentity(ticket, request, env) {
   const clientIp = trusted && typeof forwarded === 'string' && isIP(forwarded) ? forwarded : peer;
   // A paid download and a subscription are both paying customers to the client-allowance service.
   const paid = ticket?.source === 'purchase' || ticket?.source === 'subscription';
+  // Pairing keys are room-specific. The authority signs a stable subject for rate budgets.
+  const device = ticket?.version === 2 ? 'phone:' + (ticket.controllerId ?? ticket.publicKey)
+    : 'machine:' + ticket?.computerId;
   return ticket ? { category: paid ? 'subscriber' : ticket.source === 'beta' ? 'beta' : 'registered',
-    account: ticket.accountId, device: `${ticket.computerId}:${ticket.role ?? 'machine'}:${ticket.publicKey}`,
+    account: ticket.accountId, device,
     expiresAt: ticket.expiresAt, clientIp } : { category: 'anonymous', clientIp };
 }
 

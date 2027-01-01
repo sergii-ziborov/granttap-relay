@@ -1,0 +1,121 @@
+# Include once in the nginx http context, outside the sites-enabled glob.
+# These checks only discard malformed traffic. Node checks the account lease,
+# pairing, room ownership and writer scope before authorizing a request.
+map $server_name $granttap_admission_mode {
+    default strict;
+    # strict: require a lease on both sockets and every owner HTTP call.
+    # compat: during Node's migration window, also accept legacy /ws and
+    # owner HTTP for further verification. Desktop upgrades still need a lease.
+    # private: explicitly self-hosted, no managed lease on either socket.
+}
+
+map $http_authorization $granttap_credential {
+    default invalid;
+    "~^Bearer [a-f0-9]{64}$" owner;
+    "~^Bearer writer:[A-Za-z0-9][A-Za-z0-9_-]{7,119}:[a-f0-9]{64}$" writer;
+}
+
+map $http_x_granttap_admission $granttap_ticket {
+    default invalid;
+    "" absent;
+    "~^[A-Za-z0-9_-]{1,2004}[.][A-Za-z0-9_-]{43}$" present;
+}
+
+map $http_x_granttap_recipient_key_id $granttap_recipient {
+    default invalid;
+    "" absent;
+    "~^[a-f0-9]{64}$" present;
+}
+
+map $http_connection $granttap_connection_upgrade {
+    default 0;
+    "~*(^|,)[[:space:]]*upgrade[[:space:]]*(,|$)" 1;
+}
+
+map "$http_upgrade:$granttap_connection_upgrade:$http_sec_websocket_version:$http_sec_websocket_key" $granttap_transport {
+    default invalid;
+    ":0::" http;
+    "~*^websocket:1:13:[A-Za-z0-9+/]{22}==$" ws;
+}
+
+map $args $granttap_query {
+    default other;
+    "" empty;
+    "~^room=[a-f0-9]{16,64}$" room;
+    "~^(room=[a-f0-9]{16,64}&metadata=1|metadata=1&room=[a-f0-9]{16,64})$" metadata;
+    "~^(room=[a-f0-9]{16,64}&recipient=[a-f0-9]{64}|recipient=[a-f0-9]{64}&room=[a-f0-9]{16,64})$" recipient;
+}
+
+# Match only canonical paths. proxy_pass sends the original request target,
+# whereas nginx location matching uses a decoded, normalized URI.
+map $request_uri $granttap_plain_path {
+    default 0;
+    "~^[^?]*//" 0;
+    "~^/[A-Za-z0-9/_-]*(?:[?]|$)" 1;
+}
+
+map "$granttap_plain_path:$granttap_transport:$granttap_query:$request_method:$uri" $granttap_resource {
+    default invalid;
+
+    "~^1:http:empty:GET:/health$" public;
+    "~^1:http:empty:(GET|HEAD|PUT|POST):/pair/[a-f0-9]{32}$" public;
+    "~^1:http:[a-z]+:GET:/connect/?$" public;
+    "~^1:http:[a-z]+:(GET|PUT):/api/connect/requests/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" public;
+    "~^1:http:[a-z]+:POST:/api/connect/requests/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}/(decision|redirect|passkey|password|add-passkey-options|add-passkey|add-password)$" public;
+
+    "~^1:ws:room:GET:/$" desktop;
+    "~^1:ws:room:GET:/ws$" controller;
+
+    "~^1:http:(room|recipient):(GET|PUT|DELETE):/endpoint$" api;
+    "~^1:http:room:GET:/push/(status|activity/subscriptions)$" api;
+    "~^1:http:room:(PUT|POST|DELETE):/push/(activity/)?register$" api;
+    "~^1:http:room:POST:/push/activity/update$" api;
+
+    "~^1:http:(room|metadata):GET:/task-jobs$" api;
+    "~^1:http:(room|metadata):(GET|PUT|DELETE):/task-jobs/[A-Za-z0-9][A-Za-z0-9_-]{7,119}$" delegated;
+    "~^1:http:(room|metadata):PUT:/task-jobs/[A-Za-z0-9][A-Za-z0-9_-]{7,119}/release$" api;
+    "~^1:http:(room|metadata):POST:/task-jobs/[A-Za-z0-9][A-Za-z0-9_-]{7,119}/(claim|finish)$" api;
+    "~^1:http:(room|metadata):GET:/task-resources/[A-Za-z0-9][A-Za-z0-9_-]{7,119}$" delegated;
+    "~^1:http:(room|metadata):PUT:/task-resources/[A-Za-z0-9][A-Za-z0-9_-]{7,119}$" api;
+    "~^1:http:(room|metadata):(PUT|DELETE):/task-job-writers/[A-Za-z0-9][A-Za-z0-9_-]{7,119}$" api;
+    "~^1:http:(room|metadata):(GET|PUT):/task-job-configurations/[a-f0-9]{64}$" api;
+}
+
+map "$granttap_credential:$http_x_granttap_source_room" $granttap_identity {
+    default invalid;
+    "owner:" owner;
+    "writer:" writer;
+    "~^writer:[a-f0-9]{16,64}$" signed_writer;
+}
+
+map "$granttap_resource:$granttap_identity:$granttap_ticket:$granttap_admission_mode:$granttap_recipient" $granttap_relay_allowed {
+    default 0;
+    "~^public:" 1;
+    "~^(desktop|controller|api|delegated):owner:present:(compat|strict|private):(present|absent)$" 1;
+    "~^delegated:signed_writer:present:(compat|strict|private):(present|absent)$" 1;
+    "~^delegated:writer:absent:(compat|private):(present|absent)$" 1;
+    "~^(api|delegated):owner:absent:(compat|private):(present|absent)$" 1;
+    "controller:owner:absent:compat:present" 1;
+    "~^(desktop|controller):owner:absent:private:(present|absent)$" 1;
+}
+
+# Retry-After only on local rate and connection rejections. A downstream
+# account throttle keeps its own Retry-After. No keys or queries are logged.
+map "$limit_req_status:$limit_conn_status" $granttap_retry_after {
+    default "";
+    "~REJECTED" 5;
+}
+
+limit_req_zone $binary_remote_addr zone=granttap_denied_ip:1m rate=2r/s;
+limit_req_zone $binary_remote_addr zone=granttap_handshake_ip:5m rate=5r/s;
+limit_req_zone $binary_remote_addr zone=granttap_health_ip:1m rate=2r/s;
+limit_req_zone $binary_remote_addr zone=granttap_connect_ip:5m rate=5r/s;
+
+
+# A repeated status read cannot consume the quota for sending or claiming a job.
+# Exclude secrets. A signed client remains independent of an older polling client.
+map "$request_method:$granttap_resource:$uri" $granttap_status_key {
+    default "";
+    "~^GET:delegated:/task-jobs/" "$binary_remote_addr:$arg_room:$uri:$granttap_credential:$granttap_ticket";
+}
+limit_req_zone $granttap_status_key zone=granttap_status:10m rate=12r/m;

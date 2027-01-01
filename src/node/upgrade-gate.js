@@ -10,10 +10,10 @@ const STATUS_TEXT = { 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
  * otherwise `{ status, reason, retryAfter? }`. A valid managed admission lease
  * clears a cool-down caused only by admission closes.
  */
-export function upgradeRefusal({ authorized, admissionRequired, ticketHeader, ticket, recipientKeyId,
+export function upgradeRefusal({ authorized, admissionRequired, ticketHeader, ticket, verifiedLegacy, recipientKeyId,
   room, roomSize, maxRoomSockets, coolDowns }) {
   if (!authorized) return { status: 401, reason: "unauthorized" };
-  if (admissionRequired && ticketHeader && !ticket) return { status: 403, reason: "admission-invalid" };
+  if (admissionRequired && !ticket && (ticketHeader !== undefined || !verifiedLegacy)) return { status: 403, reason: "admission-invalid" };
   if (recipientKeyId !== undefined && !validRecipientKeyId(recipientKeyId)) {
     return { status: 400, reason: "recipient-invalid" };
   }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { WebSocket } from "ws";
 import test from "node:test";
@@ -6,10 +7,17 @@ import { closed, credential, envelope, lease, room, settle, startRelay, waitUnti
 
 const hubKey = "1".repeat(64);
 const memberKey = "2".repeat(64);
-const computerKey = "3".repeat(64);
+const computerKey = createHash("sha256").update(Buffer.alloc(32, 4)).digest("hex");
+
+async function migrated(t, keys, coolDowns) {
+  const relay = await startRelay(t, { managed: true, coolDowns, legacyUntil: new Date(Date.now() + 60000).toISOString() });
+  await relay.connect({ ticket: lease({ computerId: "32345678-1234-4123-8123-123456789012", publicKey: Buffer.alloc(32, 6).toString("base64") }) });
+  for (const key of keys) relay.store.presence.note(room, "phone", key);
+  return relay;
+}
 
 test("storm regression: a phone hub machine link is refused once, then cooled down at upgrade", async (t) => {
-  const relay = await startRelay(t, { managed: true });
+  const relay = await migrated(t, [hubKey, memberKey]);
   const member = await relay.connect({ key: memberKey });
   member.send(envelope("phone", "all", { senderId: "member-1" }));
 
@@ -46,7 +54,7 @@ test("storm regression: a phone hub machine link is refused once, then cooled do
 
 test("cool-down doubles after each repeated policy close and a valid lease clears admission cool-downs", async (t) => {
   const coolDowns = new CoolDownRegistry({ baseMs: 150 });
-  const relay = await startRelay(t, { managed: true, coolDowns });
+  const relay = await migrated(t, [computerKey], coolDowns);
   const first = await relay.connect({ key: computerKey });
   const firstClosed = closed(first);
   first.send(envelope("machine", "all", { senderId: "machine-1" }));
@@ -68,25 +76,10 @@ test("cool-down doubles after each repeated policy close and a valid lease clear
   assert.equal(coolDowns.size, 0, "a proven lease clears an admission-only cool-down");
 });
 
-test("a socket without a public-key digest is cooled down on its first frame, per sender", async (t) => {
+test("unsigned keyless clients are refused before creating a socket or binding credentials", async (t) => {
   const relay = await startRelay(t, { managed: true });
-  const hub = await relay.connect();
-  const hubClosed = closed(hub);
-  hub.send(envelope("machine", "all", { senderId: "hub-keyless" }));
-  assert.equal((await hubClosed).code, 4406);
-
-  const retry = await relay.connect();
-  const retryClosed = closed(retry);
-  retry.send(envelope("machine", "all", { senderId: "hub-keyless" }));
-  const refused = await retryClosed;
-  assert.equal(refused.code, 4425);
-  assert.match(refused.reason, /^cool-down; retry-after=[1-5]$/);
-
-  const phone = await relay.connect();
-  phone.send(envelope("phone", "all", { senderId: "member-keyless" }));
-  await settle();
-  assert.equal(phone.readyState, WebSocket.OPEN, "a different sender in the room is unaffected");
-  assert.deepEqual(relay.lines.filter((line) => line.event === "relay.policy_close").map((line) => line.code), [4406, 4425]);
+  for (let attempt = 0; attempt < 3; attempt++) assert.equal((await relay.refusal()).status, 403);
+  assert.equal(relay.store.authDigest(room), null);
 });
 
 test("rate-limited and oversize senders close with accurate codes and cool down", async (t) => {

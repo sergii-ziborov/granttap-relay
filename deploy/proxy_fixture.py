@@ -1,6 +1,8 @@
 """A loopback upstream for the synthetic TLS route checks."""
 import http.server
 import socket
+import subprocess
+import threading
 
 
 class Upstream(http.server.BaseHTTPRequestHandler):
@@ -36,3 +38,27 @@ def unused_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+def start_upstream(fixture, name, credentials, ticket):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    server.name, server.hits = name, 0
+    server.credentials, server.ticket = credentials, ticket
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    fixture.addClassCleanup(server.server_close)
+    fixture.addClassCleanup(server.shutdown)
+    return server
+
+
+def isolated_config(root, source, binary):
+    # Packaged nginx builds can otherwise create files outside the test prefix.
+    config = root / "nginx.conf"
+    flags = subprocess.run([binary, "-V"], check=True, capture_output=True, text=True).stderr
+    paths = "".join(f"{name}_temp_path {root}/{name};\n"
+                    for name in ("client_body", "proxy", "fastcgi", "uwsgi", "scgi")
+                    if f"--without-http_{name}_module" not in flags)
+    config.write_text(f"pid {root}/nginx.pid;\nerror_log {root}/error.log;\n"
+                      "events {}\nhttp {\naccess_log off;\n"
+                      + paths + source + "\n}\n")
+    return config

@@ -12,11 +12,14 @@ services:
       - .env
     environment:
       PORT: "3201"
+      MANAGED_DIRECTORY_ONLY: "1"
+      MANAGED_ADMISSION_KEY_PATH: /run/secrets/managed-admission.key
       DATABASE_PATH: /data/relay.sqlite3
     ports:
       - "127.0.0.1:3201:3201"
     volumes:
       - /srv/data/granttap:/data
+      - ${ADMISSION_KEY_FILE:-/srv/secrets/granttap/managed-admission.key}:/run/secrets/managed-admission.key:ro
     read_only: true
     tmpfs:
       - /tmp:size=32m,noexec,nosuid,nodev

@@ -3,10 +3,13 @@
 [![license](https://img.shields.io/badge/license-commercial%20source-blue.svg)](LICENSE)
 [![CI](https://github.com/sergii-ziborov/granttap-relay/actions/workflows/ci.yml/badge.svg)](https://github.com/sergii-ziborov/granttap-relay/actions/workflows/ci.yml)
 
-> **Reach your local coding agents from your devices without opening an inbound
-port or handing the relay your task content.**
+This repository provides a hosted directory for sign-in, pairing and encrypted
+address discovery, plus a full transport for private servers. In the directory
+configuration, phones and computers exchange task data over a separate direct
+connection. Each computer must advertise a reachable endpoint. Apple Watch
+uses its paired iPhone.
 
-GrantTap Relay is the public, content-blind transport behind
+GrantTap Relay is part of
 [GrantTap](https://granttap.com), the live control center for the coding agents
 on your computer: approve, answer and steer Claude Code, Codex, Cursor, Grok
 Build, Google Antigravity and Kimi Code from your phone. GrantTap is one purchase on the
@@ -14,11 +17,6 @@ Build, Google Antigravity and Kimi Code from your phone. GrantTap is one purchas
 Apple Watch.
 
 <a href="https://apps.apple.com/app/id6809739366"><img src="https://toolbox.marketingtools.apple.com/api/v2/badges/download-on-the-app-store/black/en-us" alt="Download GrantTap on the App Store" height="40"></a>
-
-The relay carries end-to-end encrypted messages between a local coding computer
-and authorized iPhone or iPad controllers, including bounded delivery while a
-device is offline. Apple Watch uses its paired iPhone. The relay routes and
-wakes; the devices decrypt and decide.
 
 [Website](https://granttap.com) · [Your own server, step by step](https://granttap.com/server) ·
 [Guide](https://granttap.com/guide) · [GrantTap MCP](https://github.com/sergii-ziborov/granttap-mcp) ·
@@ -37,8 +35,8 @@ pairings, keys and history stay as they are.
 | Devices with the app | up to 2 per account (a paired Apple Watch is not counted) | not limited by an account |
 | Computers with agents | up to 2 per account | not limited by an account |
 | Account | GrantTap account | none, a QR code pairs |
-| Speed | a test server: it can be slow or briefly unavailable | your server's |
-| Wakes a closed app | yes | no, messages arrive when you open GrantTap |
+| Task transport | direct connection to the computer | your server |
+| Wakes a closed app | no | no |
 
 To run your own, on a server with Docker and a domain name:
 
@@ -239,10 +237,11 @@ bindings declared in `wrangler.toml`. To run the Node and SQLite version, use
 ## Deploy the Node service behind your own proxy
 
 For a server of your own, start with the [self-hosting guide](selfhost/README.md).
-This section describes the setup GrantTap itself runs. The root Compose service binds only to `127.0.0.1:3201`; terminate TLS
+This section describes the hosted directory configuration. The root Compose service binds only to `127.0.0.1:3201`; terminate TLS
 and enforce connection and request limits in the reverse proxy. Create the
-server-only `.env` from `.env.example`, create `/srv/data/granttap` for uid
-1000, then run:
+server-only `.env` from `.env.example`, point `ADMISSION_KEY_FILE` to the
+account issuer's key file and create `/srv/data/granttap` for uid 1000. Follow
+the [migration checks](src/node/admission/README.md) before starting the service.
 
 ```bash
 docker compose up -d --build
@@ -250,8 +249,11 @@ docker compose up -d --build
 
 `deploy/nginx-relay.conf` uses `deploy/granttap-relay-admission.map`. Install the
 map in `/etc/nginx/` before checking the configuration. The default mode is
-`strict` for the hosted service. Choose `private` in the map for a self-hosted
-relay. The proxy rejects invalid request shapes before Node and throttles
+`directory` for the hosted service. Only sign-in, pairing and authenticated
+address discovery pass the public proxy. The health probe runs inside the
+container. Choose `private` in the map for a self-hosted full transport.
+
+For full transports, the proxy rejects invalid request shapes before Node and throttles
 repeated status reads per address, room, job and credential class. A burst of
 three reads can pass immediately, then one every five seconds. Mutations are
 independent of the read limit. Rejections return HTTP 429 and Retry-After.
@@ -349,8 +351,8 @@ it in Settings → Device network. Node 22+ is required. The local process binds
 only to loopback; supply a reachable TLS proxy or VPN. It does not configure NAT
 or install an APNs signing key. Restart it after a reboot when needed.
 
-Hosted delivery is included with the purchase. Direct mode uses
-`/endpoint` only for authenticated address discovery, then transports chat traffic
+The hosted directory uses
+`/endpoint` only for authenticated address discovery. Clients send chat traffic
 to the configured endpoint. PUT/GET/DELETE require the room credential, with a
 64-character SHA-256 recipient identifier. The directory accepts only sealed
 nonce/box/expiry records (12 KB maximum), never plaintext endpoints. Up to 32
@@ -359,16 +361,13 @@ remove expired ciphertext. This service does not contact advertised addresses.
 Self-hosted mode uses your endpoint for both pairing and delivery, without the
 managed directory. All computers in a paired room must use the same endpoint.
 
-Commercial Node deployments set `MANAGED_ADMISSION_REQUIRED=1` and provide
-`MANAGED_ADMISSION_KEY_PATH`, a private signing key shared with the GrantTap
-account authority. Hosted WebSocket and HTTP clients present short-lived
-computer or controller tickets in `X-GrantTap-Admission`. The service validates
-the signature, room, key, role and expiry. HTTP still requires the room or
-delegated credential. The account limit is two active computers and two
-controlling devices. See [admission and staged rollout](src/node/admission/README.md)
-for account prerequisites, proxy modes, expiry and compatibility with older apps.
+The root Compose deployment sets `MANAGED_DIRECTORY_ONLY=1`. The directory
+verifies short-lived computer or controller tickets in `X-GrantTap-Admission`
+and the room credential. Only computers can publish or withdraw addresses.
+Each account can have two active computers and two controlling devices.
+See [admission and staged rollout](src/node/admission/README.md).
 
-## Ciphertext recipient routing
+## Ciphertext recipient routing on full transports
 
 Updated controllers send their public key’s SHA-256 digest in the authenticated
 WebSocket upgrade. A publisher requests `X-GrantTap-Recipient-Routing: 1` and

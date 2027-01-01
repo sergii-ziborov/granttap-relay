@@ -9,6 +9,7 @@ import { validBase64 } from "../relay/relayValidation.js";
 import { RelayStore } from "./store.js";
 import { ENDPOINT_BODY_LIMIT, endpointResponse, endpointStorageKey } from "../relay/endpointDirectory.js";
 import { managedAdmission } from "./managed-admission.js";
+import { refuseUpgrade } from './upgrade-gate.js';
 import { installUpgrade } from "./admission/upgrade.js";
 import { nodeAPNsRequest, configuredPushEnvironment, handlePushRegistration, sendWakePush } from "./pushDelivery/index.js";
 import { nodeTaskDispatchPump } from "../taskDispatch/socket-offers.js";
@@ -28,14 +29,17 @@ const MAX_HTTP_BODY_BYTES = 40_000;
 const PAIR_TTL_MS = 15 * 60 * 1000;
 
 export function createRelayServer(options = {}) {
-  const store = options.store ?? new RelayStore(options.databasePath ?? process.env.DATABASE_PATH ?? "/data/relay.sqlite3");
-  const env = configuredPushEnvironment(options.env ?? process.env);
+  const config = options.env ?? process.env;
+  const directoryOnly = config.MANAGED_DIRECTORY_ONLY === '1';
+  const env = directoryOnly ? config : configuredPushEnvironment(config);
   const admission = managedAdmission(env);
+  const store = options.store ?? new RelayStore(options.databasePath ?? process.env.DATABASE_PATH ?? "/data/relay.sqlite3");
   const clientAccess = options.clientAccess ?? clientAccessFromEnv(env);
   const baseLog = options.log ?? createRelayLog({ write: (line) => process.stdout.write(`${line}\n`) });
 
   const sockets = new Map();
   const gate = entrance({ admission, store, sockets, env });
+  if (directoryOnly) return directoryService({ gate, clientAccess, env, store }, options.cleanupIntervalMs);
   let capacity;
   const log = (event, fields) => { capacity?.log(event); return baseLog(event, fields); };
   const delivery = createSocketDelivery({ log });
@@ -52,24 +56,7 @@ export function createRelayServer(options = {}) {
   const policy = { coolDowns: options.coolDowns ?? new CoolDownRegistry(), log };
   const offerJobs = nodeTaskDispatchPump(store.taskDispatch, sockets);
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WEBSOCKET_MESSAGE_BYTES });
-  const server = createServer((request, response) => {
-    response.once('finish', () => { if (response.statusCode === 429) capacity.record('limited429'); });
-    void (async () => {
-      const url = requestUrl(request);
-      const { ticket, status, error } = await gate.http(request, url);
-      if (status) return sendJson(response, status, { error });
-      if (ticket && !gate.grants.allows(ticket)) return sendJson(response, 403, { error: "Admission refused" });
-      if (clientAccess && url?.pathname !== '/health') {
-        // A signed room-bound admission proves quota identity. The endpoint
-        // still verifies its own room/writer credential before any data access.
-        const d = await clientAccess.admit(clientIdentity(ticket, request, env));
-        setClientDecision(response, d);
-        if (!d.allowed) { response.setHeader('Retry-After', String(d.retryAfter || 5)); return sendJson(response, 429, { error: 'Client allowance reached', reason: d.reason }); }
-      }
-      if (ticket && !gate.grants.accept(ticket)) return sendJson(response, 403, { error: "Admission refused" });
-      return routeHttp(request, response, store, env, activities);
-    })().catch(() => sendJson(response, 500, { error: "internal error" }));
-  });
+  const server = httpService({ gate, clientAccess, env, store, activities, capacity });
 
   installUpgrade(server, { wss, capacity, policy, admission, gate, clientAccess, env, sockets, store });
 
@@ -98,7 +85,11 @@ export function createRelayServer(options = {}) {
     intervalMs: options.heartbeatIntervalMs ?? heartbeatIntervalFrom(env.RELAY_HEARTBEAT_MS) });
   const dispatchTimer = setInterval(() => { void offerJobs().catch(() => {}); }, options.taskDispatchIntervalMs ?? 1000);
   dispatchTimer.unref();
-  const cleanup = setInterval(() => { gate.grants.purge(); store.purgeExpiredPairings(); void pumpWakes(); }, options.cleanupIntervalMs ?? 60_000);
+  const cleanup = setInterval(() => {
+    gate.grants.purge();
+    store.purgeExpiredPairings();
+    void pumpWakes();
+  }, options.cleanupIntervalMs ?? 60_000);
   server.once('listening', () => { void pumpWakes(); });
   cleanup.unref();
   server.on("close", () => {
@@ -123,6 +114,52 @@ export function createRelayServer(options = {}) {
     await new Promise(resolve => server.close(resolve));
     clearTimeout(force);
     await clientAccess?.close?.();
+  };
+  return server;
+}
+
+function httpService({ gate, clientAccess, env, store, activities, capacity }) {
+  return createServer((request, response) => {
+    response.once('finish', () => { if (response.statusCode === 429) capacity?.record('limited429'); });
+    void (async () => {
+      const url = requestUrl(request);
+      const { ticket, status, error } = await gate.http(request, url);
+      if (status) return sendJson(response, status, { error });
+      if (ticket && !gate.grants.allows(ticket)) return sendJson(response, 403, { error: "Admission refused" });
+      if (clientAccess && url?.pathname !== '/health') {
+        // A signed room-bound admission proves quota identity. The endpoint
+        // still verifies its own room/writer credential before any data access.
+        const d = await clientAccess.admit(clientIdentity(ticket, request, env));
+        setClientDecision(response, d);
+        if (!d.allowed) { response.setHeader('Retry-After', String(d.retryAfter || 5)); return sendJson(response, 429, { error: 'Client allowance reached', reason: d.reason }); }
+      }
+      if (ticket && !gate.grants.accept(ticket)) return sendJson(response, 403, { error: "Admission refused" });
+      return routeHttp(request, response, store, env, activities);
+    })().catch(() => sendJson(response, 500, { error: "internal error" }));
+  });
+}
+
+// Do not start any delivery, dispatch, presence or push workers on the public directory.
+function directoryService(context, cleanupIntervalMs = 60_000) {
+  const { gate, store, clientAccess } = context;
+  const server = httpService(context);
+  server.on('upgrade', (_request, socket) => {
+    refuseUpgrade(socket, { status: 403, reason: 'directory-only' });
+  });
+  const cleanup = setInterval(() => {
+    gate.grants.purge();
+    store.purgeExpiredPairings();
+  }, cleanupIntervalMs);
+  cleanup.unref();
+  let closing;
+  server.once('close', () => {
+    clearInterval(cleanup);
+    store.close();
+    closing = clientAccess?.close?.();
+  });
+  server.shutdown = async () => {
+    await new Promise(resolve => server.close(resolve));
+    await closing;
   };
   return server;
 }

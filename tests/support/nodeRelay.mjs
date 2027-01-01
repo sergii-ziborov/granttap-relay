@@ -13,14 +13,16 @@ export const credential = "b".repeat(64);
 const secret = Buffer.alloc(32, 7);
 
 /** Starts a Node relay on a random loopback port; everything is torn down after the test. */
-export async function startRelay(t, { managed = false, legacyUntil, coolDowns, heartbeatIntervalMs, clientAccess, Store = RelayStore } = {}) {
+export async function startRelay(t, { managed = false, directoryOnly = false, envOverrides = {},
+  legacyUntil, coolDowns, heartbeatIntervalMs, clientAccess, Store = RelayStore } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "granttap-policy-"));
-  const env = {};
+  const env = { ...envOverrides };
   if (managed) {
     const key = join(dir, "key");
     writeFileSync(key, secret, { mode: 0o600 });
     Object.assign(env, { MANAGED_ADMISSION_REQUIRED: "1", MANAGED_ADMISSION_KEY_PATH: key });
   }
+  if (directoryOnly) env.MANAGED_DIRECTORY_ONLY = "1";
   if (legacyUntil) env.MANAGED_PAIRED_UNTIL = legacyUntil;
   const lines = [];
   const raw = [];

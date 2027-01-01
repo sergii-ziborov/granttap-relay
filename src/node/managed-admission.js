@@ -38,7 +38,7 @@ export function readManagedTicket(token, secret, room, now = Date.now()) {
 }
 
 export function managedAdmission(env) {
-  if (env.MANAGED_ADMISSION_REQUIRED !== "1") return null;
+  if (env.MANAGED_DIRECTORY_ONLY !== "1" && env.MANAGED_ADMISSION_REQUIRED !== "1") return null;
   if (!env.MANAGED_ADMISSION_KEY_PATH) throw new Error("Managed admission signing key is required.");
   const key = readFileSync(env.MANAGED_ADMISSION_KEY_PATH);
   if (key.length < 32) throw new Error("Managed admission signing key is invalid.");

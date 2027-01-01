@@ -1,10 +1,16 @@
 # Hosted relay admission
 
 [entrance](index.js) checks credentials before the Hostwatch quota adapter, request
-bodies, room pinning, WebSocket upgrades and task dispatch. The public Node
-exceptions are the bounded pairing mailbox and the liveness probe. Nginx sends
-the narrowly matched sign-in routes to the account service. The relay keeps
-account tokens and receipts out of its protocol.
+bodies and room pinning. The hosted Compose file enables `MANAGED_DIRECTORY_ONLY=1`
+and the nginx map defaults to `directory`. Nginx sends sign-in to the account
+service. Only bounded pairing and signed per-recipient address requests reach
+the directory. The container's liveness probe uses loopback. A computer can
+publish or withdraw its address. Both admitted roles can look it up with
+the room credential. The directory refuses all WebSocket upgrades, delegated
+writers, task and push routes, even for approved devices. It starts no socket
+delivery, dispatch or wake workers. Migration settings cannot widen this policy.
+
+## Device limits and other modes
 
 * The account authority signs short-lived computer (v1) and controller (v2)
   tickets. Send the ticket in `X-GrantTap-Admission` alongside the room bearer.
@@ -25,17 +31,24 @@ account tokens and receipts out of its protocol.
 
 ## Rollout
 
-1. On the account service apply migration 0020 and deploy the issuer before
-   requiring tickets from the phone. Update the computer and phone clients.
-2. Install `deploy/granttap-relay-admission.map` as
+1. Apply account migration 0020 and deploy the issuer. Check that each computer
+   publishes a reachable encrypted address and each controller connects directly,
+   including from outside the LAN. Drain or reconcile pending deliveries first.
+   Clients relying on hosted sockets or a hosted queue will lose that route.
+2. Configure `ADMISSION_KEY_FILE` for the root Compose file. It mounts the
+   authority key read-only at `MANAGED_ADMISSION_KEY_PATH`. The directory fails
+   startup without a usable key. Keep prior images and settings for rollback.
+3. Install `deploy/granttap-relay-admission.map` as
    `/etc/nginx/granttap-relay-admission.map`, included once in the HTTP context.
    Keep existing site-specific TLS, monitoring, account upstream and log settings.
-   The default map mode is `strict`. Run the synthetic proxy tests, then
-   `nginx -t` against the final configuration before reload.
-3. Set `MANAGED_ADMISSION_REQUIRED=1` and point `MANAGED_ADMISSION_KEY_PATH`
-   to the authority key file. A missing key aborts managed startup. Verify a
-   signed computer and phone, renewal, task status, delivery and denial of an
-   unsigned request. Keep pre-deployment service images and configuration for rollback.
+   Run the synthetic proxy tests and `nginx -t` before reload.
+4. Verify pairing, a signed publish and lookup, and refusal of unsigned lookups,
+   signed task reads and upgrades. Monitor direct delivery on the devices.
+
+## Legacy full transport only
+
+These settings apply only to a separate full transport with managed admission
+enabled and directory mode disabled. They do not affect the hosted directory.
 
 For a staged upgrade only, use map mode `compat` with a fixed future ISO timestamp
 in `MANAGED_PAIRED_UNTIL` (maximum 31 days from startup). This supports old
@@ -48,7 +61,7 @@ clients sharing a room secret. Remove the timestamp and restore `strict` as
 soon as the signed apps are installed. The server enforces the cutoff even
 if the proxy still permits a request to reach it.
 
-Integration tests live in `tests/managed-entrance.test.mjs` and
+Integration tests live in `tests/managed-directory-only.test.mjs`, `tests/managed-entrance.test.mjs` and
 `tests/managed-live-limits.test.mjs`. Use `npm run test:coverage` and
 `python3 deploy/test-nginx-routes.py deploy/nginx-relay.conf`. The second
 command requires nginx with TLS support or `GRANTTAP_NGINX_BIN` pointing to it.

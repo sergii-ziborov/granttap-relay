@@ -9,11 +9,10 @@ import ssl
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 
-from proxy_fixture import Upstream, unused_port
+from proxy_fixture import start_upstream, unused_port, isolated_config
 
 
 ROOM = "?room=" + "b" * 32
@@ -30,24 +29,16 @@ CONNECT = "/api/connect/requests/01234567-89ab-4cde-8f01-23456789abcd"
 
 class Fixture:
     @classmethod
-    def upstream(cls, name):
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
-        server.name, server.hits = name, 0
-        server.credentials, server.ticket = (OWNER, WRITER), TICKET
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        cls.addClassCleanup(server.server_close)
-        cls.addClassCleanup(server.shutdown)
-        return server
-
-    @classmethod
-    def config(cls):
+    def config(cls, binary):
         # Keep the production locations, policies, TLS, and includes intact.
         template = pathlib.Path(sys.argv[1])
         source = template.read_text()
         policy = template.with_name("granttap-relay-admission.map")
         copy = cls.root / policy.name
-        copy.write_text(re.sub(r"default (compat|strict|private);", f"default {cls.mode};", policy.read_text()))
+        admission = policy.read_text()
+        if cls.mode:
+            admission = re.sub(r"default (directory|compat|strict|private);", f"default {cls.mode};", admission)
+        copy.write_text(admission)
         source = source.replace("/etc/nginx/" + policy.name, str(copy))
         source = re.sub(r"listen \[::\]:[^;]+;", "", source)
         source = source.replace("listen 80;", f"listen 127.0.0.1:{cls.http_port};")
@@ -57,11 +48,7 @@ class Fixture:
         source = source.replace("/var/www/letsencrypt", str(cls.root))
         source = source.replace("127.0.0.1:3201", f"127.0.0.1:{cls.relay.server_port}")
         source = source.replace("127.0.0.1:3210", f"127.0.0.1:{cls.web.server_port}")
-        config = cls.root / "nginx.conf"
-        config.write_text(f"pid {cls.root}/nginx.pid;\nerror_log {cls.root}/error.log;\n"
-                          "events {}\nhttp {\naccess_log off;\n"
-                          + source + "\n}\n")
-        return config
+        return isolated_config(cls.root, source, binary)
 
     @classmethod
     def setUpClass(cls):
@@ -76,12 +63,13 @@ class Fixture:
                         "-keyout", str(cls.root / "privkey.pem")], check=True, capture_output=True)
         cls.context = ssl.create_default_context(cafile=str(cert))
         cls.context.check_hostname = False  # Synthetic certificate, isolated loopback listeners.
-        cls.relay, cls.web = cls.upstream("relay"), cls.upstream("web")
+        cls.relay = start_upstream(cls, "relay", (OWNER, WRITER), TICKET)
+        cls.web = start_upstream(cls, "web", (OWNER, WRITER), TICKET)
         cls.port, cls.http_port = unused_port(), unused_port()
         binary = os.environ.get("GRANTTAP_NGINX_BIN") or shutil.which("nginx")
         if not binary:
             raise RuntimeError("A real nginx binary is required for this deployment check")
-        command = [binary, "-p", str(cls.root), "-c", str(cls.config())]
+        command = [binary, "-e", "stderr", "-p", str(cls.root), "-c", str(cls.config(binary))]
         subprocess.run(command + ["-t"], check=True)
         process = subprocess.Popen(command + ["-g", "daemon off;"])
         cls.addClassCleanup(process.wait, timeout=5)
@@ -131,6 +119,37 @@ class Fixture:
         if status == 429:
             self.assertGreater(int(response.get("Retry-After", 0)), 0)
         self.assertIsNone(response.get("X-Origin"))
+
+
+class Directory(Fixture, unittest.TestCase):
+    mode = None  # Exercise the exact shipped policy.
+
+    def test_pairing_and_recipient_directory(self):
+        self.forwarded(PAIR, "PUT")
+        self.forwarded("/connect?request=synthetic", origin="web")
+        self.forwarded(CONNECT + "/decision", "POST", origin="web")
+        self.denied("/health")
+        self.denied(CONNECT + "/invalid", "POST")
+        endpoint = "/endpoint" + ROOM + "&recipient=" + RECIPIENT
+        for method in ("GET", "PUT", "DELETE"):
+            self.forwarded(endpoint, method, {**OWNER, **TICKET})
+        self.denied("/endpoint" + ROOM, headers={**OWNER, **TICKET})
+        self.denied(endpoint + "&recipient=" + RECIPIENT, headers={**OWNER, **TICKET})
+        self.denied(endpoint + "&metadata=1", headers={**OWNER, **TICKET})
+        for headers in ({}, OWNER, TICKET, {**WRITER, **TICKET}, {**OWNER, "X-GrantTap-Admission": "bad"}):
+            self.denied(endpoint, headers=headers)
+
+    def test_signed_traffic_stays_off_upstreams(self):
+        owner = {**OWNER, **TICKET}
+        writer = {**WRITER, **TICKET, "X-GrantTap-Source-Room": "c" * 32}
+        for path in ("/", "/ws"):
+            self.denied(path + ROOM, headers={**owner, **UPGRADE})
+        for path in ("/task-jobs", "/task-jobs/task0001", "/push/status", "/task-resources/writer01"):
+            self.denied(path + ROOM, headers=owner)
+        self.denied("/task-jobs/task0001" + ROOM, "PUT", writer)
+        self.denied("/task-job-configurations/" + RECIPIENT + ROOM, "PUT", owner)
+        self.denied("/task-job-writers/writer01" + ROOM, "PUT", owner)
+        self.denied("/push/register" + ROOM, "POST", owner)
 
 
 class Compat(Fixture, unittest.TestCase):

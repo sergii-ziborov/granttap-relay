@@ -37,6 +37,25 @@ export function recipientFor(ticket) {
   return createHash('sha256').update(Buffer.from(ticket.publicKey, 'base64')).digest('hex');
 }
 
+// The hosted directory never delegates to the data routes, even during migration.
+function directoryRequest(request, url, admission, store) {
+  const { pathname, searchParams } = url;
+  const { method } = request;
+  if (pathname === '/health' && method === 'GET' && !url.search
+    && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress)) return {};
+  if (pair.test(pathname) && !url.search && ['HEAD', 'GET', 'PUT', 'POST'].includes(method)) return {};
+  const room = searchParams.get('room');
+  if (pathname !== '/endpoint' || !['GET', 'PUT', 'DELETE'].includes(method)
+    || searchParams.size !== 2 || !validRoom(room)
+    || !validRecipientKeyId(searchParams.get('recipient'))) return refused(403);
+  const ticket = admission(request.headers[TICKET], room);
+  if (!ticket || (method !== 'GET' && ticket.version !== 1)) return refused(403);
+  const credential = bearer(request);
+  const valid = method === 'PUT' ? authorizeUpgrade(store, room, credential)
+    : authorize(store, room, credential, false);
+  return valid ? { ticket } : refused(401);
+}
+
 /** A writer holds a narrow, independently revocable delegation. Route authorization runs again on use. */
 async function delegated(store, url, room, credential, method) {
   const match = writerRoute.exec(url.pathname);
@@ -51,6 +70,7 @@ async function delegated(store, url, room, credential, method) {
 /** Managed traffic is rejected before the quota adapter, payload parsing or first-use writes. */
 export function entrance({ admission, store, sockets, env }) {
   const grants = liveGrants();
+  const directoryOnly = env.MANAGED_DIRECTORY_ONLY === '1';
   // A migration window must be set explicitly. Old app builds have a room secret but no account ticket.
   const cutoff = Date.parse(env.MANAGED_PAIRED_UNTIL ?? '');
   const migration = Number.isFinite(cutoff) && cutoff <= Date.now() + 31 * 86400_000 ? cutoff : 0;
@@ -105,6 +125,7 @@ export function entrance({ admission, store, sockets, env }) {
   async function http(request, url) {
     if (!url) return refused(400);
     const path = url.pathname;
+    if (directoryOnly) return directoryRequest(request, url, admission, store);
     if (!admission || (path === '/health' && request.method === 'GET') || pair.test(path)) return {};
     const room = url.searchParams.get('room');
     if (!validRoom(room) || url.searchParams.getAll('room').length !== 1) return refused(400);

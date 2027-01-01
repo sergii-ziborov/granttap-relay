@@ -1,8 +1,10 @@
 # Include once in the nginx http context, outside the sites-enabled glob.
-# These checks only discard malformed traffic. Node checks the account lease,
-# pairing, room ownership and writer scope before authorizing a request.
+# Refuse disabled routes and malformed traffic before contacting an upstream.
+# Node verifies the account lease, pairing, room ownership and writer scope.
 map $server_name $granttap_admission_mode {
-    default strict;
+    default directory;
+    # directory: pairing, sign-in and signed, recipient-specific addresses only.
+    # Probe health directly on the internal listener. No public data transport.
     # strict: require a lease on both sockets and every owner HTTP call.
     # compat: during Node's migration window, also accept legacy /ws and
     # owner HTTP for further verification. Desktop upgrades still need a lease.
@@ -57,7 +59,7 @@ map $request_uri $granttap_plain_path {
 map "$granttap_plain_path:$granttap_transport:$granttap_query:$request_method:$uri" $granttap_resource {
     default invalid;
 
-    "~^1:http:empty:GET:/health$" public;
+    "~^1:http:empty:GET:/health$" health;
     "~^1:http:empty:(GET|HEAD|PUT|POST):/pair/[a-f0-9]{32}$" public;
     "~^1:http:[a-z]+:GET:/connect/?$" public;
     "~^1:http:[a-z]+:(GET|PUT):/api/connect/requests/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" public;
@@ -66,7 +68,8 @@ map "$granttap_plain_path:$granttap_transport:$granttap_query:$request_method:$u
     "~^1:ws:room:GET:/$" desktop;
     "~^1:ws:room:GET:/ws$" controller;
 
-    "~^1:http:(room|recipient):(GET|PUT|DELETE):/endpoint$" api;
+    "~^1:http:recipient:(GET|PUT|DELETE):/endpoint$" endpoint;
+    "~^1:http:room:(GET|PUT|DELETE):/endpoint$" api;
     "~^1:http:room:GET:/push/(status|activity/subscriptions)$" api;
     "~^1:http:room:(PUT|POST|DELETE):/push/(activity/)?register$" api;
     "~^1:http:room:POST:/push/activity/update$" api;
@@ -91,10 +94,12 @@ map "$granttap_credential:$http_x_granttap_source_room" $granttap_identity {
 map "$granttap_resource:$granttap_identity:$granttap_ticket:$granttap_admission_mode:$granttap_recipient" $granttap_relay_allowed {
     default 0;
     "~^public:" 1;
-    "~^(desktop|controller|api|delegated):owner:present:(compat|strict|private):(present|absent)$" 1;
+    "~^health:[^:]+:[^:]+:(compat|strict|private):" 1;
+    "~^endpoint:owner:present:directory:(present|absent)$" 1;
+    "~^(desktop|controller|endpoint|api|delegated):owner:present:(compat|strict|private):(present|absent)$" 1;
     "~^delegated:signed_writer:present:(compat|strict|private):(present|absent)$" 1;
     "~^delegated:writer:absent:(compat|private):(present|absent)$" 1;
-    "~^(api|delegated):owner:absent:(compat|private):(present|absent)$" 1;
+    "~^(endpoint|api|delegated):owner:absent:(compat|private):(present|absent)$" 1;
     "controller:owner:absent:compat:present" 1;
     "~^(desktop|controller):owner:absent:private:(present|absent)$" 1;
 }

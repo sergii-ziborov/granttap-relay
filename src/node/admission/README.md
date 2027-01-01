@@ -65,3 +65,15 @@ Integration tests live in `tests/managed-directory-only.test.mjs`, `tests/manage
 `tests/managed-live-limits.test.mjs`. Use `npm run test:coverage` and
 `python3 deploy/test-nginx-routes.py deploy/nginx-relay.conf`. The second
 command requires nginx with TLS support or `GRANTTAP_NGINX_BIN` pointing to it.
+
+## Address lookup during sleep
+
+A permitted phone GET of an address, including a missing or expired record,
+sets one in-memory flag for that account, computer, room and recipient.
+The next successful matching computer PUT consumes the flag and returns
+`X-GrantTap-Address-Lookup: 1`. The phone cannot supply content or commands.
+A signed withdrawal clears the flag. After ten minutes, a process restart
+or eviction from the 16,384-entry cache it disappears. This is a hint for
+direct reachability probes. Only an authenticated direct message confirms
+presence. An idle computer can take up to its next eight-minute sync to
+notice the lookup. No extra endpoint, long poll or background socket is used.

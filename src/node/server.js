@@ -9,6 +9,7 @@ import { validBase64 } from "../relay/relayValidation.js";
 import { RelayStore } from "./store.js";
 import { ENDPOINT_BODY_LIMIT, endpointResponse, endpointStorageKey } from "../relay/endpointDirectory.js";
 import { managedAdmission } from "./managed-admission.js";
+import { addressInterest } from './admission/address-interest.js';
 import { refuseUpgrade } from './upgrade-gate.js';
 import { installUpgrade } from "./admission/upgrade.js";
 import { nodeAPNsRequest, configuredPushEnvironment, handlePushRegistration, sendWakePush } from "./pushDelivery/index.js";
@@ -118,7 +119,7 @@ export function createRelayServer(options = {}) {
   return server;
 }
 
-function httpService({ gate, clientAccess, env, store, activities, capacity }) {
+function httpService({ gate, clientAccess, env, store, activities, capacity, interest }) {
   return createServer((request, response) => {
     response.once('finish', () => { if (response.statusCode === 429) capacity?.record('limited429'); });
     void (async () => {
@@ -134,7 +135,7 @@ function httpService({ gate, clientAccess, env, store, activities, capacity }) {
         if (!d.allowed) { response.setHeader('Retry-After', String(d.retryAfter || 5)); return sendJson(response, 429, { error: 'Client allowance reached', reason: d.reason }); }
       }
       if (ticket && !gate.grants.accept(ticket)) return sendJson(response, 403, { error: "Admission refused" });
-      return routeHttp(request, response, store, env, activities);
+      return routeHttp(request, response, store, env, activities, interest, ticket);
     })().catch(() => sendJson(response, 500, { error: "internal error" }));
   });
 }
@@ -142,12 +143,14 @@ function httpService({ gate, clientAccess, env, store, activities, capacity }) {
 // Do not start any delivery, dispatch, presence or push workers on the public directory.
 function directoryService(context, cleanupIntervalMs = 60_000) {
   const { gate, store, clientAccess } = context;
-  const server = httpService(context);
+  const interest = addressInterest();
+  const server = httpService({ ...context, interest });
   server.on('upgrade', (_request, socket) => {
     refuseUpgrade(socket, { status: 403, reason: 'directory-only' });
   });
   const cleanup = setInterval(() => {
     gate.grants.purge();
+    interest.purge();
     store.purgeExpiredPairings();
   }, cleanupIntervalMs);
   cleanup.unref();
@@ -164,7 +167,7 @@ function directoryService(context, cleanupIntervalMs = 60_000) {
   return server;
 }
 
-async function routeHttp(request, response, store, env, activities) {
+async function routeHttp(request, response, store, env, activities, interest, ticket) {
   const url = requestUrl(request);
   if (!url) return sendJson(response, 400, { error: "bad request" });
   if (url.pathname === "/health" && request.method === "GET") {
@@ -191,6 +194,9 @@ async function routeHttp(request, response, store, env, activities) {
         put: (record) => store.putEndpoint(key, record), get: () => store.endpoint(key),
         delete: () => store.deleteEndpoint(key),
       } });
+    if (interest?.observe(ticket, key, request.method, result.status)) {
+      response.setHeader('X-GrantTap-Address-Lookup', '1');
+    }
     return sendJson(response, result.status, result.body);
   }
   if (url.pathname.startsWith('/push/activity/')) {

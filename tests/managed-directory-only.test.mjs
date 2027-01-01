@@ -90,3 +90,59 @@ test('HTTP address discovery enforces two computers and two controllers without 
   assert.deepEqual(r.admitted, []);
   assert.equal((await r.http(endpoint, 'GET', controller(4))).status, 200);
 });
+
+test('the next matching signed address renewal reports a phone lookup once, never as a data message', async t => {
+  const r = await directory(t);
+  const put = (path = endpoint, body = record()) => r.http(path, 'PUT', lease(), body);
+  const hint = response => response.headers.get('X-GrantTap-Address-Lookup');
+  assert.equal(hint(await put()), null);
+  assert.equal((await r.http(endpoint, 'GET', null)).status, 403);
+  assert.equal((await r.http(endpoint, 'GET', phone(), null, 'f'.repeat(64))).status, 401);
+  assert.equal((await r.http(endpoint, 'GET', lease())).status, 200);
+  assert.equal(hint(await put()), null);
+  for (let n = 0; n < 3; n++) assert.equal((await r.http(endpoint, 'GET', phone())).status, 200);
+  assert.equal(hint(await put('/endpoint' + query + '&recipient=' + 'd'.repeat(64))), null);
+  assert.equal(hint(await put(endpoint, {})), null);
+  assert.equal(hint(await put()), '1');
+  assert.equal(hint(await put()), null);
+  assert.equal((await r.http(endpoint, 'DELETE', lease())).status, 200);
+  assert.equal((await r.http(endpoint, 'GET', phone())).status, 404);
+  assert.equal(hint(await put()), '1');
+});
+
+test('a lookup cannot wake another account or computer publishing to the same recipient', async t => {
+  const r = await directory(t);
+  const put = ticket => r.http(endpoint, 'PUT', ticket, record());
+  await put(lease());
+  await r.http(endpoint, 'GET', phone());
+  for (const override of [{ accountId: '42345678-1234-4123-8123-123456789012' },
+    { computerId: '52345678-1234-4123-8123-123456789012' }]) {
+    assert.equal((await put(lease(override))).headers.get('X-GrantTap-Address-Lookup'), null);
+  }
+  assert.equal((await put(lease())).headers.get('X-GrantTap-Address-Lookup'), '1');
+});
+
+test('address interest is bounded, expires and clears when the computer withdraws the address', async () => {
+  const { addressInterest } = await import('../src/node/admission/address-interest.js');
+  let now = 10_000;
+  const hints = addressInterest({ capacity: 2, now: () => now });
+  const scope = { accountId: 'account', computerId: 'computer' };
+  const read = key => hints.observe({ ...scope, version: 2 }, key, 'GET', 404);
+  const sync = key => hints.observe({ ...scope, version: 1 }, key, 'PUT', 200);
+  read('first'); read('second'); read('third');
+  assert.equal(sync('first'), false);
+  assert.equal(sync('second'), true);
+  now += 8 * 60_000;
+  hints.purge();
+  assert.equal(sync('third'), true);
+  read('old');
+  now += 10 * 60_000;
+  assert.equal(sync('old'), false);
+  read('withdrawn');
+  hints.observe({ ...scope, version: 1 }, 'withdrawn', 'DELETE', 200);
+  assert.equal(sync('withdrawn'), false);
+  read('rollback');
+  now--;
+  hints.purge();
+  assert.equal(sync('rollback'), false);
+});

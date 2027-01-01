@@ -91,7 +91,7 @@ map "$granttap_credential:$http_x_granttap_source_room" $granttap_identity {
     "~^writer:[a-f0-9]{16,64}$" signed_writer;
 }
 
-map "$granttap_resource:$granttap_identity:$granttap_ticket:$granttap_admission_mode:$granttap_recipient" $granttap_relay_allowed {
+map "$granttap_resource:$granttap_identity:$granttap_ticket:$granttap_admission_mode:$granttap_recipient" $granttap_route_allowed {
     default 0;
     "~^public:" 1;
     "~^health:[^:]+:[^:]+:(compat|strict|private):" 1;
@@ -103,6 +103,22 @@ map "$granttap_resource:$granttap_identity:$granttap_ticket:$granttap_admission_
     "controller:owner:absent:compat:present" 1;
     "~^(desktop|controller):owner:absent:private:(present|absent)$" 1;
 }
+
+# No GET or HEAD endpoint accepts request content. Reject positive lengths and
+# transfer coding before opening an upstream or streaming the request body.
+map "$granttap_route_allowed:$request_method:$http_content_length:$http_transfer_encoding" $granttap_relay_allowed {
+    default 0;
+    "~^1:(GET|HEAD):0?:$" 1;
+    "~^1:(PUT|POST|DELETE):" 1;
+}
+
+# Read-heavy devices must leave at least four of their eight concurrent task
+# slots free for writes. Empty keys do not consume the read-only allowance.
+map "$request_method:$uri" $granttap_task_read_ip {
+    default "";
+    "~^GET:/task-(jobs|resources|job-configurations)(/|$)" $binary_remote_addr;
+}
+limit_conn_zone $granttap_task_read_ip zone=granttap_task_read_connections:5m;
 
 # Retry-After only on local rate and connection rejections. A downstream
 # account throttle keeps its own Retry-After. No keys or queries are logged.

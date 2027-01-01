@@ -10,6 +10,12 @@ the room credential. The directory refuses all WebSocket upgrades, delegated
 writers, task and push routes, even for approved devices. It starts no socket
 delivery, dispatch or wake workers. Migration settings cannot widen this policy.
 
+In transport modes nginx caps each address at four simultaneous task reads
+inside the eight-request task limit. Repeated status checks for the same job
+share a quota of 12 per minute with a burst allowance of two. Local throttles
+return HTTP 429 with a five-second retry interval. GET and HEAD requests with
+a positive Content-Length or transfer coding are rejected before proxying.
+
 ## Device limits and other modes
 
 * The account authority signs short-lived computer (v1) and controller (v2)

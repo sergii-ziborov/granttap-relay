@@ -10,6 +10,10 @@ class Upstream(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.server.hits += 1
+        if self.headers.get("X-Fixture-Hold") == "1" and self.server.hold:
+            entered, release = self.server.hold
+            entered.put(self.command)
+            release.wait(timeout=5)
         status = 101 if self.headers.get("Upgrade") == "websocket" else 200
         self.send_response(status)
         self.send_header("X-Origin", self.server.name)

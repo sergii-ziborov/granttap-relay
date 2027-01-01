@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 
+from proxy_read_limits import ReadLimitChecks
 from proxy_fixture import start_upstream, unused_port, isolated_config
 
 
@@ -152,7 +153,7 @@ class Directory(Fixture, unittest.TestCase):
         self.denied("/push/register" + ROOM, "POST", owner)
 
 
-class Compat(Fixture, unittest.TestCase):
+class Compat(ReadLimitChecks, Fixture, unittest.TestCase):
     mode = "compat"
 
     def test_push_and_endpoint(self):

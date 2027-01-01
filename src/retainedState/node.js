@@ -14,6 +14,9 @@ export class NodeRetainedState {
       db.exec('ALTER TABLE retained_state ADD COLUMN state_group TEXT');
       db.exec('DELETE FROM retained_state WHERE priority != 1');
     }
+    // `state_group` follows the ciphertext in a row, so reading it from the table walks every stored chat.
+    db.exec(`CREATE INDEX IF NOT EXISTS retained_state_metadata ON retained_state
+      (room,recipient,slot,revision,priority,expires_at,saved_at,bytes,state_group)`);
   }
 
   metadata(room) {

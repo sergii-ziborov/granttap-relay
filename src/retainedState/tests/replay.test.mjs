@@ -96,9 +96,20 @@ test('legacy read-cache migration preserves catalogs and the durable delivery qu
     const raw = JSON.stringify(frame(Date.now(), { stateGroup: undefined, statePriority: 1 }));
     store.retainedState.put(room, JSON.parse(raw), raw);
     store.enqueue(room, 'machine', 'synthetic queued ciphertext', 'queued-job', Date.now() + 10000);
-    store.db.exec('ALTER TABLE retained_state DROP COLUMN state_group');
+    store.db.exec('DROP INDEX retained_state_metadata; ALTER TABLE retained_state DROP COLUMN state_group');
     store.close(); store = new RelayStore(join(dir, 'db.sqlite'));
     assert.equal(store.retainedState.list(room, recipient).length, 1);
     assert.equal(store.queue(room, 'machine')[0].deliveryId, 'queued-job');
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('room metadata is read from its index, never from the rows that hold the ciphertext', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'granttap-state-index-'));
+  const store = new RelayStore(join(dir, 'relay.sqlite3'));
+  try {
+    store.pinAuth(room, 'd'.repeat(64));
+    const plan = store.db.prepare(`EXPLAIN QUERY PLAN SELECT recipient,slot AS key,revision,priority,
+      expires_at AS expiresAt,saved_at AS savedAt,bytes,state_group AS groupId FROM retained_state WHERE room=?`).all(room);
+    assert.match(plan[0].detail, /USING COVERING INDEX retained_state_metadata/);
+  } finally { store.db.close(); rmSync(dir, { recursive: true, force: true }); }
 });

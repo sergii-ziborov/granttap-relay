@@ -69,6 +69,8 @@ map "$granttap_plain_path:$granttap_transport:$granttap_query:$request_method:$u
     "~^1:ws:room:GET:/ws$" controller;
 
     "~^1:http:recipient:(GET|PUT|DELETE):/endpoint$" endpoint;
+    "~^1:http:recipient:PUT:/endpoint/call$" call;
+    "~^1:http:room:GET:/endpoint/calls$" call;
     "~^1:http:room:(GET|PUT|DELETE):/endpoint$" api;
     "~^1:http:room:GET:/push/(status|activity/subscriptions)$" api;
     "~^1:http:room:(PUT|POST|DELETE):/push/(activity/)?register$" api;
@@ -96,6 +98,7 @@ map "$granttap_resource:$granttap_identity:$granttap_ticket:$granttap_admission_
     "~^public:" 1;
     "~^health:[^:]+:[^:]+:(compat|strict|private):" 1;
     "~^endpoint:owner:present:directory:(present|absent)$" 1;
+    "~^call:owner:present:(directory|compat|strict|private):(present|absent)$" 1;
     "~^(desktop|controller|endpoint|api|delegated):owner:present:(compat|strict|private):(present|absent)$" 1;
     "~^delegated:signed_writer:present:(compat|strict|private):(present|absent)$" 1;
     "~^delegated:writer:absent:(compat|private):(present|absent)$" 1;

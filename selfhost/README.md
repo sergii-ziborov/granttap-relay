@@ -55,19 +55,18 @@ All computers and phones that are paired together must use the same relay.
   wait in its queue and arrive when you open GrantTap.
 - **Anyone who knows the address can use it as a relay.** They cannot see or
   join your rooms: each room is locked to its own 256-bit credential on first
-  use. To keep strangers out, put it behind a VPN such as Tailscale.
+  use. To keep strangers out, let only addresses you know through your
+  firewall or reverse proxy.
 - **You look after it.** Update with
   `git pull && docker compose pull && docker compose up -d`. Its data is in the
   `relay-data` volume: undelivered encrypted messages and hashes of room
   credentials. If it is lost, paired devices keep working; only messages that
   were still waiting are gone.
 
-## Without a public server
+## Without a rented server
 
-- **Tailscale:** run only the relay on one computer
-  (`docker run -d --restart unless-stopped -p 127.0.0.1:3201:3201 -v relay-data:/data ghcr.io/sergii-ziborov/granttap-relay`),
-  then `tailscale serve --bg 3201`. The relay is the `wss://` form of the
-  address it prints. Your phone needs Tailscale turned on.
+- **At home:** the compose setup above also runs on a home computer. Point a
+  domain at your home address and forward ports 80 and 443 on the router to it.
 - **Without Docker:** Node.js 24, `npm ci --omit=dev`, then
   `HOST=127.0.0.1 DATABASE_PATH=./relay.sqlite3 npm start`, with any HTTPS
   reverse proxy that passes WebSocket upgrades in front.

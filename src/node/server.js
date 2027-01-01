@@ -10,6 +10,7 @@ import { RelayStore } from "./store.js";
 import { ENDPOINT_BODY_LIMIT, endpointResponse, endpointStorageKey } from "../relay/endpointDirectory.js";
 import { managedAdmission } from "./managed-admission.js";
 import { addressInterest } from './admission/address-interest.js';
+import { callLines, handleCall, isCallPath } from './calls/index.js';
 import { refuseUpgrade } from './upgrade-gate.js';
 import { installUpgrade } from "./admission/upgrade.js";
 import { nodeAPNsRequest, configuredPushEnvironment, handlePushRegistration, sendWakePush } from "./pushDelivery/index.js";
@@ -40,7 +41,7 @@ export function createRelayServer(options = {}) {
 
   const sockets = new Map();
   const gate = entrance({ admission, store, sockets, env });
-  if (directoryOnly) return directoryService({ gate, clientAccess, env, store }, options.cleanupIntervalMs);
+  if (directoryOnly) return directoryService({ gate, clientAccess, env, store, calls: callLines(options.calls) }, options.cleanupIntervalMs);
   let capacity;
   const log = (event, fields) => { capacity?.log(event); return baseLog(event, fields); };
   const delivery = createSocketDelivery({ log });
@@ -57,7 +58,8 @@ export function createRelayServer(options = {}) {
   const policy = { coolDowns: options.coolDowns ?? new CoolDownRegistry(), log };
   const offerJobs = nodeTaskDispatchPump(store.taskDispatch, sockets);
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WEBSOCKET_MESSAGE_BYTES });
-  const server = httpService({ gate, clientAccess, env, store, activities, capacity });
+  const calls = callLines(options.calls);
+  const server = httpService({ gate, clientAccess, env, store, activities, capacity, calls });
 
   installUpgrade(server, { wss, capacity, policy, admission, gate, clientAccess, env, sockets, store });
 
@@ -88,6 +90,7 @@ export function createRelayServer(options = {}) {
   dispatchTimer.unref();
   const cleanup = setInterval(() => {
     gate.grants.purge();
+    calls.purge();
     store.purgeExpiredPairings();
     void pumpWakes();
   }, options.cleanupIntervalMs ?? 60_000);
@@ -112,6 +115,7 @@ export function createRelayServer(options = {}) {
     const force = setTimeout(() => { for (const peers of sockets.values()) for (const ws of peers) ws.terminate(); }, 1000);
     force.unref();
     for (const peers of sockets.values()) for (const ws of peers) ws.close(1001, 'service-restart');
+    calls.close();
     await new Promise(resolve => server.close(resolve));
     clearTimeout(force);
     await clientAccess?.close?.();
@@ -119,7 +123,7 @@ export function createRelayServer(options = {}) {
   return server;
 }
 
-function httpService({ gate, clientAccess, env, store, activities, capacity, interest }) {
+function httpService({ gate, clientAccess, env, store, activities, capacity, interest, calls }) {
   return createServer((request, response) => {
     response.once('finish', () => { if (response.statusCode === 429) capacity?.record('limited429'); });
     void (async () => {
@@ -135,6 +139,7 @@ function httpService({ gate, clientAccess, env, store, activities, capacity, int
         if (!d.allowed) { response.setHeader('Retry-After', String(d.retryAfter || 5)); return sendJson(response, 429, { error: 'Client allowance reached', reason: d.reason }); }
       }
       if (ticket && !gate.grants.accept(ticket)) return sendJson(response, 403, { error: "Admission refused" });
+      if (isCallPath(url.pathname)) return await handleCall({ request, response, url, ticket, store, calls });
       return routeHttp(request, response, store, env, activities, interest, ticket);
     })().catch(() => sendJson(response, 500, { error: "internal error" }));
   });
@@ -142,7 +147,7 @@ function httpService({ gate, clientAccess, env, store, activities, capacity, int
 
 // Do not start any delivery, dispatch, presence or push workers on the public directory.
 function directoryService(context, cleanupIntervalMs = 60_000) {
-  const { gate, store, clientAccess } = context;
+  const { gate, store, clientAccess, calls } = context;
   const interest = addressInterest();
   const server = httpService({ ...context, interest });
   server.on('upgrade', (_request, socket) => {
@@ -151,6 +156,7 @@ function directoryService(context, cleanupIntervalMs = 60_000) {
   const cleanup = setInterval(() => {
     gate.grants.purge();
     interest.purge();
+    calls.purge();
     store.purgeExpiredPairings();
   }, cleanupIntervalMs);
   cleanup.unref();
@@ -161,6 +167,7 @@ function directoryService(context, cleanupIntervalMs = 60_000) {
     closing = clientAccess?.close?.();
   });
   server.shutdown = async () => {
+    calls.close();
     await new Promise(resolve => server.close(resolve));
     await closing;
   };

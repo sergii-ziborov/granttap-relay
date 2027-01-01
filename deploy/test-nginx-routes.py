@@ -140,6 +140,34 @@ class Directory(Fixture, unittest.TestCase):
         for headers in ({}, OWNER, TICKET, {**WRITER, **TICKET}, {**OWNER, "X-GrantTap-Admission": "bad"}):
             self.denied(endpoint, headers=headers)
 
+    def test_calls_and_the_outside_address(self):
+        owner = {**OWNER, **TICKET}
+        self.forwarded("/endpoint/calls" + ROOM, headers=owner)
+        self.forwarded("/endpoint/call" + ROOM + "&recipient=" + RECIPIENT, "PUT", owner)
+        for path, method, headers in (("/endpoint/calls" + ROOM, "GET", OWNER), ("/endpoint/calls" + ROOM, "PUT", owner),
+                                      ("/endpoint/call" + ROOM, "PUT", owner),
+                                      ("/endpoint/call" + ROOM + "&recipient=" + RECIPIENT, "GET", owner)):
+            self.denied(path, method, headers)
+        conn = http.client.HTTPConnection("127.0.0.1", self.http_port, timeout=2)
+        try:
+            conn.connect()
+            port = conn.sock.getsockname()[1]
+            conn.request("GET", "/seen", headers={"Host": "relay.granttap.com"})
+            self.assertEqual(conn.getresponse().read().decode(), f"127.0.0.1 {port}\n")
+        finally:
+            conn.close()
+
+    def test_a_call_leaves_while_the_line_stays_open(self):
+        conn = http.client.HTTPSConnection("127.0.0.1", self.port, context=self.context, timeout=2)
+        try:
+            conn.request("GET", "/endpoint/calls" + ROOM, headers={"Host": "relay.granttap.com", **OWNER, **TICKET,
+                                                                   "X-Fixture-Stream": "1"})
+            self.assertEqual(conn.getresponse().readline(), b"ring\n")
+            self.assertFalse(self.relay.stream.is_set())
+        finally:
+            self.relay.stream.set()
+            conn.close()
+
     def test_signed_traffic_stays_off_upstreams(self):
         owner = {**OWNER, **TICKET}
         writer = {**WRITER, **TICKET, "X-GrantTap-Source-Room": "c" * 32}

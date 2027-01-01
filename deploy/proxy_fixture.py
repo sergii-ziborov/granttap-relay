@@ -14,6 +14,15 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             entered, release = self.server.hold
             entered.put(self.command)
             release.wait(timeout=5)
+        if self.headers.get("X-Fixture-Stream") == "1":
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"5\r\nring\n\r\n")
+            self.wfile.flush()
+            self.server.stream.wait(timeout=5)
+            self.wfile.write(b"0\r\n\r\n")
+            return
         status = 101 if self.headers.get("Upgrade") == "websocket" else 200
         self.send_response(status)
         self.send_header("X-Origin", self.server.name)
@@ -47,6 +56,7 @@ def unused_port():
 def start_upstream(fixture, name, credentials, ticket):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
     server.name, server.hits = name, 0
+    server.stream = threading.Event()
     server.credentials, server.ticket = credentials, ticket
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

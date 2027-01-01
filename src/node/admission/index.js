@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { liveGrants } from './live-grants.js';
 import { validRoom, validRoomCredential } from '../../relay/relayValidation.js';
+import { callRequestShape, isCallPath } from '../calls/index.js';
 import { validRecipientKeyId } from '../../relay/recipientRouting.js';
 
 export function bearer(request) {
@@ -45,6 +46,11 @@ function directoryRequest(request, url, admission, store) {
     && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress)) return {};
   if (pair.test(pathname) && !url.search && ['HEAD', 'GET', 'PUT', 'POST'].includes(method)) return {};
   const room = searchParams.get('room');
+  if (isCallPath(pathname)) {
+    const caller = validRoom(room) ? admission(request.headers[TICKET], room) : null;
+    if (!callRequestShape(method, url, caller)) return refused(403);
+    return authorize(store, room, bearer(request), false) ? { ticket: caller } : refused(401);
+  }
   if (pathname !== '/endpoint' || !['GET', 'PUT', 'DELETE'].includes(method)
     || searchParams.size !== 2 || !validRoom(room)
     || !validRecipientKeyId(searchParams.get('recipient'))) return refused(403);

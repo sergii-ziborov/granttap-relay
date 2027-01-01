@@ -56,3 +56,14 @@ class ReadLimitChecks:
                 self.relay.hold = None
             self.assertEqual([item.result()[0] for item in waiting], [200] * 8)
         self.forwarded(task + "6" + query, headers=owner)
+
+    def test_receipts_and_full_recovery_have_independent_budgets(self):
+        owner = self.relay.credentials[0]
+        job = "/task-jobs/checkbody?room=" + "e" * 32
+        for _ in range(3):
+            self.forwarded(job, headers=owner)
+        before = self.relay.hits
+        status, response = self.request(job, headers=owner)
+        self.assertEqual((status, response.get("Retry-After")), (429, "5"))
+        self.assertEqual(before, self.relay.hits)
+        self.forwarded(job + "&metadata=1", headers=owner)

@@ -235,7 +235,7 @@ class Compat(ReadLimitChecks, Fixture, unittest.TestCase):
     def test_repeated_metadata_reads_cannot_starve_task_delivery(self):
         job = "/task-jobs/repeated01"
         query = ROOM + "&metadata=1"
-        for _ in range(3):
+        for _ in range(11):
             self.forwarded(job + query, headers=OWNER)
         before = self.relay.hits
         status, response = self.request(job + "?metadata=1&" + ROOM[1:], headers=OWNER)

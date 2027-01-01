@@ -135,8 +135,19 @@ limit_req_zone $binary_remote_addr zone=granttap_connect_ip:5m rate=5r/s;
 
 # A repeated status read cannot consume the quota for sending or claiming a job.
 # Exclude secrets. A signed client remains independent of an older polling client.
-map "$request_method:$granttap_resource:$uri" $granttap_status_key {
+map "$request_method:$granttap_resource:$uri" $granttap_read_key {
     default "";
     "~^GET:delegated:/task-jobs/" "$binary_remote_addr:$arg_room:$uri:$granttap_credential:$granttap_ticket";
 }
+# Phone receipts cluster just after upload. A full recovery must still be
+# possible after polling, without granting the same burst to large reads.
+map $granttap_query $granttap_status_key {
+    default "";
+    metadata $granttap_read_key;
+}
+map $granttap_query $granttap_recovery_key {
+    default "";
+    room $granttap_read_key;
+}
+limit_req_zone $granttap_recovery_key zone=granttap_recovery:5m rate=12r/m;
 limit_req_zone $granttap_status_key zone=granttap_status:10m rate=12r/m;

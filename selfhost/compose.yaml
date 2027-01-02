@@ -6,7 +6,6 @@ services:
     image: ghcr.io/sergii-ziborov/granttap-relay:${RELAY_VERSION:-latest}
     build: ..
     restart: unless-stopped
-    init: true
     environment:
       RELAY_NEW_ROOMS: ${RELAY_NEW_ROOMS:-1}
     volumes:

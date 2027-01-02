@@ -48,7 +48,7 @@ docker compose up -d
 ```
 
 Then add it to GrantTap MCP: run `granttap relay set wss://relay.example.com` on
-each computer, and enter the same address on the phone in **Computers → the
+each computer, and enter the same address on the phone in **Devices → the
 computer → Details → Relay**. The [self-hosting guide](selfhost/README.md) has
 the details, the differences, and a way without a public server. It is free for
 you or your organisation under the [license](LICENSE).
@@ -68,6 +68,9 @@ you or your organisation under the [license](LICENSE).
 
 ## What's new in the relay
 
+- **A relay of your own can close its door (0.3.0).** With `RELAY_NEW_ROOMS=0` it
+  keeps the computers it knows and takes no strangers; `/health` names the
+  version that runs.
 - **Encrypted task Live Activities.** Room-authenticated routes register a
   phone's Live Activity and send its updates through APNs as a nonce and an
   encrypted box; registrations expire within eight hours, at most eight per

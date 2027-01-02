@@ -2,6 +2,7 @@ import { closeNodeSocket } from "../roomPresence/index.js";
 import { readJson, sendJson, requestUrl } from "./http-payloads.js";
 import { authorize, bearer, entrance } from "./admission/index.js";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { apnsConfigured } from "../relay/apnsWake.js";
@@ -27,6 +28,7 @@ import { clientIdentity, setClientDecision } from './client-access.js';
 import { TaskActivityEndpoint, sendTaskActivityAPNs } from "../taskActivities/index.js";
 import { WakeDelivery } from '../relay/wakeDelivery.js';
 
+const { version } = createRequire(import.meta.url)("../../package.json");
 const MAX_HTTP_BODY_BYTES = 40_000;
 const PAIR_TTL_MS = 15 * 60 * 1000;
 
@@ -36,6 +38,7 @@ export function createRelayServer(options = {}) {
   const env = directoryOnly ? config : configuredPushEnvironment(config);
   const admission = managedAdmission(env);
   const store = options.store ?? new RelayStore(options.databasePath ?? process.env.DATABASE_PATH ?? "/data/relay.sqlite3");
+  store.closedToNewRooms = env.RELAY_NEW_ROOMS === '0';
   const clientAccess = options.clientAccess ?? clientAccessFromEnv(env);
   const baseLog = options.log ?? createRelayLog({ write: (line) => process.stdout.write(`${line}\n`) });
 
@@ -178,7 +181,7 @@ async function routeHttp(request, response, store, env, activities, interest, ti
   const url = requestUrl(request);
   if (!url) return sendJson(response, 400, { error: "bad request" });
   if (url.pathname === "/health" && request.method === "GET") {
-    return sendJson(response, 200, { ok: true,
+    return sendJson(response, 200, { ok: true, version,
       ...(env.RELAY_INSTANCE_ID ? { instanceId: env.RELAY_INSTANCE_ID } : {}) });
   }
   if (url.pathname === "/task-jobs" || url.pathname.startsWith("/task-jobs/") || url.pathname.startsWith("/task-job-writers/") || url.pathname.startsWith("/task-resources/") || url.pathname.startsWith("/task-job-configurations/")) {

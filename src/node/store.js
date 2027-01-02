@@ -64,7 +64,9 @@ export class RelayStore {
 
   authDigest(room) { return this.authStatement.get(room)?.auth_sha256 ?? null; }
 
+  /** The first credential of a room locks it. A closed relay keeps its rooms and takes no new ones. */
   pinAuth(room, digest) {
+    if (this.closedToNewRooms && !this.authDigest(room)) return null;
     this.ensureRoom.run(room, Date.now());
     this.db.prepare(`
       UPDATE rooms SET auth_sha256 = COALESCE(auth_sha256, ?), updated_at = ? WHERE room = ?

@@ -23,7 +23,7 @@ The HTTPS certificate is issued and renewed by itself. Check it:
 curl https://relay.example.com/health
 ```
 
-The answer is `{"ok":true}`, with a few more fields.
+The answer starts with `{"ok":true` and names the version that runs.
 
 To build the image from this source instead of downloading it, run
 `docker compose up -d --build`.
@@ -38,7 +38,7 @@ granttap relay set wss://relay.example.com
 
 Then on every phone, either:
 
-- open **Computers → the computer → Details → Relay** and enter the same
+- open **Devices → the computer → Details → Relay** and enter the same
   address, or
 - run `granttap phone reconnect` on the computer and scan the QR
   (`granttap phone add` for a phone that was never paired).
@@ -48,15 +48,21 @@ GrantTap's.
 
 All computers and phones that are paired together must use the same relay.
 
-## What is different from GrantTap's relay
+## What is different from GrantTap's server
 
-- **A closed app is not woken.** Only GrantTap's publisher holds the Apple push
-  key for the app, so your relay cannot send background notifications. Messages
-  wait in its queue and arrive when you open GrantTap.
+- **Your relay carries the messages.** GrantTap's server only signs devices in and
+  keeps the computer's sealed address; phones then connect to the computer
+  directly. Through your relay a phone reaches the computer from any network, and
+  a message for a computer that is off waits for it.
+
+- **A closed app is not woken**, the same as with GrantTap's server. Messages wait
+  in your relay and arrive when you open GrantTap.
 - **Anyone who knows the address can use it as a relay.** They cannot see or
   join your rooms: each room is locked to its own 256-bit credential on first
-  use. To keep strangers out, let only addresses you know through your
-  firewall or reverse proxy.
+  use. To keep strangers out, close the relay when your computers are connected:
+  add `RELAY_NEW_ROOMS=0` to `.env` and run `docker compose up -d`. Computers that
+  are connected stay, and more phones can still join them. Set it back to `1`
+  for a moment when you connect another computer or reset one.
 - **You look after it.** Update with
   `git pull && docker compose pull && docker compose up -d`. Its data is in the
   `relay-data` volume: undelivered encrypted messages and hashes of room
@@ -67,7 +73,7 @@ All computers and phones that are paired together must use the same relay.
 
 - **At home:** the compose setup above also runs on a home computer. Point a
   domain at your home address and forward ports 80 and 443 on the router to it.
-- **Without Docker:** Node.js 24, `npm ci --omit=dev`, then
+- **Without Docker:** Node.js 22 or later, `npm ci --omit=dev`, then
   `HOST=127.0.0.1 DATABASE_PATH=./relay.sqlite3 npm start`, with any HTTPS
   reverse proxy that passes WebSocket upgrades in front.
 
@@ -79,7 +85,8 @@ one is refused.
 | Variable | Meaning |
 | --- | --- |
 | `RELAY_DOMAIN` | The name that points at this server. Required. |
-| `RELAY_VERSION` | Image version, for example `0.2.0`. Default `latest`. |
+| `RELAY_VERSION` | Image version, for example `0.3.0`. Default `latest`. |
+| `RELAY_NEW_ROOMS` | `0` refuses computers that are not connected yet. Default `1`. |
 
 Use is covered by the [license](../LICENSE): free for you or your organisation
 together with GrantTap, not for resale.

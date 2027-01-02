@@ -26,7 +26,7 @@ after(async () => {
 });
 
 test("health and one-time pairing mailbox work without storing plaintext keys", async () => {
-  assert.deepEqual(await fetch(`${base}/health`).then((response) => response.json()), { ok: true });
+  assert.equal((await fetch(`${base}/health`).then((response) => response.json())).ok, true);
   const mailbox = "d".repeat(32);
   const sealed = {
     nonce: Buffer.alloc(24, 1).toString("base64"),
